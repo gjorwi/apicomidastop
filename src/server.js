@@ -12,6 +12,7 @@ import clientRoutes from './routes/client.js';
 import publicRoutes from './routes/public.js';
 import businessRoutes from './routes/business.js';
 import adminRoutes from './routes/admin.js';
+///cosas
 
 const app = express();
 const port = Number(process.env.PORT || 4000);
