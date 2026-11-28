@@ -2,7 +2,6 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import {
-  ACHIEVEMENT_REQUIREMENT_TYPES,
   BUSINESS_EVENT_TYPES,
   Achievement,
   Business,
@@ -27,6 +26,7 @@ import {
   getPlatformSettings,
   updatePlatformSettings,
 } from '../utils/settings.js';
+import { ACHIEVEMENT_CODES } from '../utils/achievement-catalog.js';
 import {
   serializeBusiness,
   serializeCategory,
@@ -489,7 +489,9 @@ async function adminCouponStats(couponId) {
 router.get(
   '/achievements',
   asyncHandler(async (_req, res) => {
-    const achievements = await Achievement.find({})
+    const achievements = await Achievement.find({
+      code: { $in: ACHIEVEMENT_CODES },
+    })
       .sort({ order: 1, createdAt: 1 })
       .lean();
     res.json({
@@ -499,111 +501,63 @@ router.get(
         title: achievement.title,
         description: achievement.description,
         icon: achievement.icon,
+        tier: achievement.tier,
+        hidden: achievement.hidden,
         requirementType: achievement.requirementType,
         requirementValue: achievement.requirementValue,
         rewardPoints: achievement.rewardPoints,
         order: achievement.order,
         isActive: achievement.isActive,
       })),
-      requirementTypes: ACHIEVEMENT_REQUIREMENT_TYPES,
     });
   }),
 );
 
-router.post(
-  '/achievements',
-  asyncHandler(async (req, res) => {
-    const code = String(req.body?.code || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '-');
-    const title = String(req.body?.title || '').trim();
-    const requirementType = String(req.body?.requirementType || '');
-    const requirementValue = Number(req.body?.requirementValue);
-    const rewardPoints = Number(req.body?.rewardPoints ?? 0);
-
-    if (!code || !title) {
-      return res.status(400).json({ message: 'Código y título son obligatorios.' });
-    }
-    if (!ACHIEVEMENT_REQUIREMENT_TYPES.includes(requirementType)) {
-      return res.status(400).json({ message: 'Tipo de requisito no válido.' });
-    }
-    if (!Number.isFinite(requirementValue) || requirementValue < 1) {
-      return res.status(400).json({ message: 'Valor del requisito no válido.' });
-    }
-    if (!Number.isFinite(rewardPoints) || rewardPoints < 0) {
-      return res.status(400).json({ message: 'Puntos de recompensa no válidos.' });
-    }
-
-    const achievement = await Achievement.create({
-      code,
-      title,
-      description: String(req.body?.description || '').trim(),
-      icon: String(req.body?.icon || '🏆').trim() || '🏆',
-      requirementType,
-      requirementValue,
-      rewardPoints,
-      order: Number(req.body?.order ?? 0),
-      isActive: req.body?.isActive !== false,
-    });
-
-    return res.status(201).json({
-      achievement: {
-        id: String(achievement._id),
-        ...achievement.toObject(),
-      },
-    });
-  }),
-);
-
-router.put(
+router.patch(
   '/achievements/:id',
   asyncHandler(async (req, res) => {
-    const achievement = await Achievement.findById(req.params.id);
+    const hasActive = typeof req.body?.isActive === 'boolean';
+    const hasPoints = req.body?.rewardPoints !== undefined;
+    if (!hasActive && !hasPoints) {
+      return res.status(400).json({
+        message: 'Indica si el logro está activo o los puntos de recompensa.',
+      });
+    }
+
+    const updates = {};
+    if (hasActive) updates.isActive = req.body.isActive;
+    if (hasPoints) {
+      const rewardPoints = Number(req.body.rewardPoints);
+      if (
+        !Number.isInteger(rewardPoints) ||
+        rewardPoints < 0 ||
+        rewardPoints > 100000
+      ) {
+        return res.status(400).json({
+          message: 'Los puntos del logro deben ser un entero entre 0 y 100000.',
+        });
+      }
+      updates.rewardPoints = rewardPoints;
+    }
+
+    const achievement = await Achievement.findOne({
+      _id: req.params.id,
+      code: { $in: ACHIEVEMENT_CODES },
+    });
     if (!achievement) {
       return res.status(404).json({ message: 'Logro no encontrado.' });
     }
 
-    const allowed = [
-      'title',
-      'description',
-      'icon',
-      'requirementType',
-      'requirementValue',
-      'rewardPoints',
-      'order',
-      'isActive',
-    ];
-    for (const key of allowed) {
-      if (req.body[key] === undefined) continue;
-      if (key === 'requirementType') {
-        if (!ACHIEVEMENT_REQUIREMENT_TYPES.includes(req.body[key])) {
-          return res.status(400).json({ message: 'Tipo de requisito no válido.' });
-        }
-        achievement[key] = req.body[key];
-      } else if (
-        ['requirementValue', 'rewardPoints', 'order'].includes(key)
-      ) {
-        const value = Number(req.body[key]);
-        if (!Number.isFinite(value) || value < 0) {
-          return res.status(400).json({ message: `Valor no válido para ${key}.` });
-        }
-        achievement[key] = value;
-      } else if (key === 'isActive') {
-        achievement.isActive = Boolean(req.body[key]);
-      } else {
-        achievement[key] = String(req.body[key] || '').trim();
-      }
-    }
-    if (req.body?.code !== undefined) {
-      achievement.code = String(req.body.code)
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]/g, '-');
-    }
-
+    Object.assign(achievement, updates);
     await achievement.save();
-    return res.json({ achievement });
+    return res.json({
+      achievement: {
+        id: String(achievement._id),
+        code: achievement.code,
+        isActive: achievement.isActive,
+        rewardPoints: achievement.rewardPoints,
+      },
+    });
   }),
 );
 

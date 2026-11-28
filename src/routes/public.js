@@ -749,6 +749,7 @@ router.post(
     const rating = await Rating.create({
       product: product._id,
       business: business._id,
+      visit: activeVisit._id,
       deviceId: normalizedDeviceId,
       period: getPeriod(),
       score: numericScore,

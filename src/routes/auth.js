@@ -4,7 +4,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { Business, User, Visit } from '../models/index.js';
 import { requireAuth, requireRole, signToken } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
-import { awardWelcomePoints } from '../utils/loyalty.js';
+import { awardWelcomePoints, evaluateAchievements } from '../utils/loyalty.js';
 import { serializeUser } from '../utils/serializers.js';
 
 const router = Router();
@@ -267,7 +267,8 @@ router.put(
 
     req.user.favorites = favorites;
     await req.user.save();
-    return res.json({ favorites });
+    const achievementsUnlocked = await evaluateAchievements(req.user._id);
+    return res.json({ favorites, achievementsUnlocked });
   }),
 );
 

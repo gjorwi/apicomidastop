@@ -1,5 +1,7 @@
 import {
   Achievement,
+  Business,
+  Category,
   CouponPurchase,
   PointTransaction,
   Product,
@@ -7,19 +9,17 @@ import {
   User,
   UserAchievement,
 } from '../models/index.js';
+import {
+  ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_CODES,
+} from './achievement-catalog.js';
+import { buildCategoryRanking } from './scoring.js';
 
 export const POINTS_WELCOME = 10;
 export const POINTS_FIRST_BUSINESS_RATING = 20;
 export const POINTS_RATING = 10;
 
-export const ACHIEVEMENT_REQUIREMENT_LABELS = {
-  ratings_count: 'Puntuaciones realizadas',
-  categories_count: 'Categorías distintas',
-  businesses_count: 'Negocios distintos',
-  active_days: 'Días con actividad',
-  coupons_acquired: 'Cupones adquiridos',
-  coupons_used: 'Cupones usados',
-};
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function caracasDayKey(date) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -28,6 +28,54 @@ function caracasDayKey(date) {
     month: '2-digit',
     day: '2-digit',
   }).format(new Date(date));
+}
+
+function caracasParts(date) {
+  const shifted = new Date(new Date(date).getTime() - 4 * 60 * 60 * 1000);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth(),
+    day: shifted.getUTCDate(),
+    weekday: shifted.getUTCDay(),
+    hour: shifted.getUTCHours(),
+  };
+}
+
+function weekendStartKey(parts) {
+  if (parts.weekday !== 0 && parts.weekday !== 6) return null;
+  const date = new Date(Date.UTC(parts.year, parts.month, parts.day));
+  if (parts.weekday === 0) date.setUTCDate(date.getUTCDate() - 1);
+  return date.getTime();
+}
+
+function maxConsecutiveWeekends(keys) {
+  const sorted = [...new Set(keys)].sort((a, b) => a - b);
+  let best = 0;
+  let streak = 0;
+  let previous = null;
+  for (const key of sorted) {
+    if (previous !== null && key - previous === 7 * DAY_MS) {
+      streak += 1;
+    } else {
+      streak = 1;
+    }
+    if (streak > best) best = streak;
+    previous = key;
+  }
+  return best;
+}
+
+function addToSetMap(map, key, value) {
+  if (!map.has(key)) map.set(key, new Set());
+  map.get(key).add(value);
+}
+
+function maxSetSize(map) {
+  let max = 0;
+  for (const set of map.values()) {
+    if (set.size > max) max = set.size;
+  }
+  return max;
 }
 
 export function getCaracasDayBounds(date = new Date()) {
@@ -128,73 +176,203 @@ export async function awardRatingPoints({
   return { user, pointsEarned: amount };
 }
 
-async function achievementProgress(achievement, userId) {
-  const since = achievement.createdAt;
+export async function seedAchievements() {
+  if (!ACHIEVEMENT_CATALOG.length) return;
+  await Promise.all(
+    ACHIEVEMENT_CATALOG.map((achievement) =>
+      Achievement.updateOne(
+        { code: achievement.code },
+        {
+          $set: {
+            title: achievement.title,
+            description: achievement.description,
+            icon: achievement.icon,
+            tier: achievement.tier,
+            hidden: achievement.hidden,
+            requirementType: achievement.requirementType,
+            requirementValue: achievement.requirementValue,
+            order: achievement.order,
+          },
+          $setOnInsert: {
+            isActive: true,
+            rewardPoints: achievement.rewardPoints,
+          },
+        },
+        { upsert: true },
+      ),
+    ),
+  );
+}
 
-  switch (achievement.requirementType) {
-    case 'ratings_count': {
-      return Rating.countDocuments({
-        user: userId,
-        createdAt: { $gte: since },
-      });
+async function buildAchievementStats(userId) {
+  const [ratings, user, usedCoupon, categories, products, allRatings] =
+    await Promise.all([
+      Rating.find({ user: userId })
+        .select('product business visit score createdAt')
+        .sort({ createdAt: 1 })
+        .lean(),
+      User.findById(userId).select('favorites').lean(),
+      CouponPurchase.exists({ user: userId, status: 'used' }),
+      Category.find({ isActive: true }).select('key name average').lean(),
+      Product.find({}).select('categoryKey isActive').lean(),
+      Rating.find({}).select('product business user score createdAt').lean(),
+    ]);
+
+  const productMap = new Map(
+    products.map((product) => [String(product._id), product]),
+  );
+  const businessSet = new Set();
+  const categorySet = new Set();
+  const visitProducts = new Map();
+  const businessProducts = new Map();
+  const businessDays = new Map();
+  const categoryProducts = new Map();
+  const dayBusinesses = new Map();
+  const fiveStarProducts = new Set();
+  const weekendKeys = new Set();
+  const userFirstByBusiness = new Map();
+  const ratedProducts = new Set();
+  let earlyRating = false;
+  let lateRating = false;
+  let mondayOrTuesday = false;
+  let lowRating = false;
+
+  for (const rating of ratings) {
+    const parts = caracasParts(rating.createdAt);
+    const day = caracasDayKey(rating.createdAt);
+    const businessId = String(rating.business);
+    const productId = String(rating.product);
+    const product = productMap.get(productId);
+    const category = product?.categoryKey;
+
+    businessSet.add(businessId);
+    ratedProducts.add(productId);
+    if (category) categorySet.add(category);
+
+    if (rating.visit) {
+      addToSetMap(visitProducts, String(rating.visit), productId);
     }
-    case 'categories_count': {
-      const productIds = await Rating.distinct('product', {
-        user: userId,
-        createdAt: { $gte: since },
-      });
-      if (!productIds.length) return 0;
-      const categories = await Product.distinct('categoryKey', {
-        _id: { $in: productIds },
-      });
-      return categories.length;
+    addToSetMap(businessProducts, businessId, productId);
+    addToSetMap(businessDays, businessId, day);
+    if (category) addToSetMap(categoryProducts, category, productId);
+    addToSetMap(dayBusinesses, day, businessId);
+
+    if (rating.score === 5) fiveStarProducts.add(productId);
+    if (parts.hour < 10) earlyRating = true;
+    if (parts.hour >= 21) lateRating = true;
+    if (parts.weekday === 1 || parts.weekday === 2) mondayOrTuesday = true;
+    if (rating.score <= 2) lowRating = true;
+
+    const weekend = weekendStartKey(parts);
+    if (weekend !== null) weekendKeys.add(weekend);
+
+    if (!userFirstByBusiness.has(businessId)) {
+      userFirstByBusiness.set(businessId, new Date(rating.createdAt));
     }
-    case 'businesses_count': {
-      const businesses = await Rating.distinct('business', {
-        user: userId,
-        createdAt: { $gte: since },
-      });
-      return businesses.length;
-    }
-    case 'active_days': {
-      const ratings = await Rating.find({
-        user: userId,
-        createdAt: { $gte: since },
-      })
-        .select('createdAt')
-        .lean();
-      return new Set(ratings.map((rating) => caracasDayKey(rating.createdAt)))
-        .size;
-    }
-    case 'coupons_acquired': {
-      return CouponPurchase.countDocuments({
-        user: userId,
-        acquiredAt: { $gte: since },
-      });
-    }
-    case 'coupons_used': {
-      return CouponPurchase.countDocuments({
-        user: userId,
-        status: 'used',
-        acceptedAt: { $gte: since },
-      });
-    }
-    default:
-      return 0;
   }
+
+  let podiumCategories = 0;
+  if (categorySet.size) {
+    const podium = new Set();
+    for (const category of categories) {
+      if (!categorySet.has(category.key)) continue;
+      const ranking = buildCategoryRanking({
+        products,
+        ratings: allRatings,
+        categories,
+        categoryKey: category.key,
+      });
+      const top = ranking[0];
+      if (top && ratedProducts.has(String(top.product._id))) {
+        podium.add(category.key);
+      }
+    }
+    podiumCategories = podium.size;
+  }
+
+  let pioneer = 0;
+  if (businessSet.size) {
+    const businesses = await Business.find({
+      _id: { $in: [...businessSet] },
+    })
+      .select('createdAt')
+      .lean();
+    const createdByBusiness = new Map(
+      businesses.map((business) => [
+        String(business._id),
+        new Date(business.createdAt).getTime(),
+      ]),
+    );
+    const ratingsByBusiness = new Map();
+    for (const rating of allRatings) {
+      if (!rating.user) continue;
+      addToSetMap(ratingsByBusiness, String(rating.business), rating);
+    }
+
+    for (const [businessId, firstRating] of userFirstByBusiness) {
+      const createdAt = createdByBusiness.get(businessId);
+      if (!createdAt) continue;
+      if (firstRating.getTime() - createdAt > 90 * DAY_MS) continue;
+      const earlyUsers = new Set(
+        [...(ratingsByBusiness.get(businessId) || new Set())]
+          .filter((rating) => new Date(rating.createdAt) <= firstRating)
+          .map((rating) => String(rating.user)),
+      );
+      if (earlyUsers.size > 0 && earlyUsers.size <= 5) {
+        pioneer = 1;
+        break;
+      }
+    }
+  }
+
+  return {
+    'primer-bocado': ratings.length ? 1 : 0,
+    'doble-anuncio': [...visitProducts.values()].some(
+      (productsInVisit) => productsInVisit.size >= 2,
+    )
+      ? 1
+      : 0,
+    'cazador-ofertas': usedCoupon ? 1 : 0,
+    'buen-ojo': (user?.favorites || []).length,
+    'explorador-inicial': businessSet.size,
+    'explorador-coriano': businessSet.size,
+    'todoterreno-gastronomico': categorySet.size,
+    'cliente-fiel': maxSetSize(businessDays),
+    'catador-menu': maxSetSize(businessProducts),
+    'racha-fin-semana': maxConsecutiveWeekends(weekendKeys),
+    madrugador: earlyRating ? 1 : 0,
+    noctambulo: lateRating ? 1 : 0,
+    'conquistador-coro': businessSet.size,
+    'juez-supremo': ratings.length,
+    'cazador-podios': podiumCategories,
+    'pionero-local': pioneer,
+    'especialista-categoria': maxSetSize(categoryProducts),
+    'doble-ronda': [...dayBusinesses.values()].some(
+      (businessesInDay) => businessesInDay.size >= 2,
+    )
+      ? 1
+      : 0,
+    'salvavidas-lunes': mondayOrTuesday ? 1 : 0,
+    'critico-exigente': lowRating ? 1 : 0,
+    'amor-primera-vista': fiveStarProducts.size,
+  };
 }
 
 export async function evaluateAchievements(userId) {
-  const achievements = await Achievement.find({ isActive: true })
+  const achievements = await Achievement.find({
+    isActive: true,
+    code: { $in: ACHIEVEMENT_CODES },
+  })
     .sort({ order: 1, createdAt: 1 })
     .lean();
   if (!achievements.length) return [];
 
+  const stats = await buildAchievementStats(userId);
   const now = new Date();
   const unlocked = [];
 
   for (const achievement of achievements) {
-    const count = await achievementProgress(achievement, userId);
+    const count = stats[achievement.code] ?? 0;
     const progress = Math.min(count, achievement.requirementValue);
 
     const record = await UserAchievement.findOneAndUpdate(
@@ -260,7 +438,12 @@ export async function getPointsSummary(userId) {
 
 export async function getAchievementsForUser(userId) {
   const [achievements, userAchievements] = await Promise.all([
-    Achievement.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean(),
+    Achievement.find({
+      isActive: true,
+      code: { $in: ACHIEVEMENT_CODES },
+    })
+      .sort({ order: 1, createdAt: 1 })
+      .lean(),
     UserAchievement.find({ user: userId }).lean(),
   ]);
   const unlockedMap = new Map(
@@ -269,16 +452,22 @@ export async function getAchievementsForUser(userId) {
 
   return achievements.map((achievement) => {
     const record = unlockedMap.get(String(achievement._id));
+    const unlocked = Boolean(record?.unlockedAt);
+    const masked = achievement.hidden && !unlocked;
     return {
       id: String(achievement._id),
       code: achievement.code,
-      title: achievement.title,
-      description: achievement.description,
-      icon: achievement.icon,
-      requirementType: achievement.requirementType,
-      requirementValue: achievement.requirementValue,
+      title: masked ? '???' : achievement.title,
+      description: masked
+        ? 'Logro secreto. Sigue explorando comidasTop para descubrirlo.'
+        : achievement.description,
+      icon: masked ? '❓' : achievement.icon,
+      tier: achievement.tier,
+      hidden: achievement.hidden,
+      requirementType: masked ? null : achievement.requirementType,
+      requirementValue: masked ? 1 : achievement.requirementValue,
       rewardPoints: achievement.rewardPoints,
-      progress: record?.progress || 0,
+      progress: masked ? 0 : record?.progress || 0,
       unlockedAt: record?.unlockedAt || null,
     };
   });

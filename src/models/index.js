@@ -96,6 +96,7 @@ const RatingSchema = new Schema(
   {
     product: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
     business: { type: Schema.Types.ObjectId, ref: 'Business', required: true, index: true },
+    visit: { type: Schema.Types.ObjectId, ref: 'Visit', default: null, index: true },
     deviceId: { type: String, required: true, trim: true },
     period: { type: String, required: true, index: true },
     score: { type: Number, required: true, min: 1, max: 5 },
@@ -139,26 +140,20 @@ const BusinessEventSchema = new Schema(
 BusinessEventSchema.index({ business: 1, type: 1, createdAt: -1 });
 BusinessEventSchema.index({ business: 1, createdAt: -1 });
 
-export const ACHIEVEMENT_REQUIREMENT_TYPES = [
-  'ratings_count',
-  'categories_count',
-  'businesses_count',
-  'active_days',
-  'coupons_acquired',
-  'coupons_used',
-];
-
 const AchievementSchema = new Schema(
   {
     code: { type: String, required: true, unique: true, trim: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, default: '' },
     icon: { type: String, default: '🏆' },
-    requirementType: {
+    tier: {
       type: String,
-      enum: ACHIEVEMENT_REQUIREMENT_TYPES,
-      required: true,
+      enum: ['facil', 'intermedio', 'epico', 'secreto'],
+      default: 'facil',
+      index: true,
     },
+    hidden: { type: Boolean, default: false },
+    requirementType: { type: String, required: true },
     requirementValue: { type: Number, required: true, min: 1 },
     rewardPoints: { type: Number, default: 0, min: 0 },
     order: { type: Number, default: 0 },

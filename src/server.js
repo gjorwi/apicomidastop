@@ -12,6 +12,7 @@ import clientRoutes from './routes/client.js';
 import publicRoutes from './routes/public.js';
 import businessRoutes from './routes/business.js';
 import adminRoutes from './routes/admin.js';
+import { seedAchievements } from './utils/loyalty.js';
 ///cosas
 
 const app = express();
@@ -92,6 +93,10 @@ app.use((error, _req, res, _next) => {
 
 async function start() {
   await connectDB();
+
+  await seedAchievements().catch((error) => {
+    console.error('No se pudieron preparar los logros:', error.message);
+  });
 
   // El índice único sparse de Google no admite varios documentos con
   // googleId: null. Los usuarios sin Google deben tener el campo ausente.
