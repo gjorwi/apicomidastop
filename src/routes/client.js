@@ -10,6 +10,7 @@ import {
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { distanceInMeters, isValidCoordinates } from '../utils/geo.js';
+import { couponDiscount, couponFinalCost } from '../utils/coupons.js';
 import {
   evaluateAchievements,
   getAchievementsForUser,
@@ -65,6 +66,8 @@ function serializeCoupon(coupon, business, extra = {}) {
     description: coupon.description,
     emoji: coupon.emoji || '🎁',
     pointsCost: coupon.pointsCost,
+    discountPercent: couponDiscount(coupon),
+    finalPointsCost: couponFinalCost(coupon),
     stock: coupon.stock,
     perUserLimit: coupon.perUserLimit,
     validityDays: coupon.validityDays,
@@ -98,6 +101,8 @@ function serializePurchase(purchase, business) {
       description: purchase.snapshot?.description || '',
       emoji: purchase.snapshot?.emoji || '🎁',
       validityDays: purchase.snapshot?.validityDays || 0,
+      pointsCost: purchase.snapshot?.pointsCost ?? purchase.pointsSpent,
+      discountPercent: purchase.snapshot?.discountPercent || 0,
     },
     business: {
       id: business?.slug || '',
@@ -113,6 +118,10 @@ router.get(
     const { q, category, business, maxPoints, sort } = req.query;
     const now = new Date();
     const normalizedQuery = String(q || '').trim().toLowerCase();
+    const maxPointsValue =
+      maxPoints !== undefined && maxPoints !== ''
+        ? Number(maxPoints)
+        : null;
 
     const businesses = await Business.find({
       status: 'approved',
@@ -145,13 +154,6 @@ router.get(
         },
       ],
     };
-    if (maxPoints !== undefined && maxPoints !== '') {
-      const value = Number(maxPoints);
-      if (Number.isFinite(value) && value >= 0) {
-        filter.pointsCost = { $lte: value };
-      }
-    }
-
     const [coupons, purchases] = await Promise.all([
       Coupon.find(filter).sort({ createdAt: -1 }).lean(),
       CouponPurchase.find({ user: req.user._id })
@@ -177,19 +179,28 @@ router.get(
           return null;
         }
         const purchasedByUser = purchaseCount.get(String(coupon._id)) || 0;
+        const finalPointsCost = couponFinalCost(coupon);
+        if (
+          Number.isFinite(maxPointsValue) &&
+          maxPointsValue >= 0 &&
+          finalPointsCost > maxPointsValue
+        ) {
+          return null;
+        }
         return serializeCoupon(coupon, businessItem, {
           purchasedByUser,
+          finalPointsCost,
           canAcquire:
             purchasedByUser < coupon.perUserLimit &&
-            (req.user.points || 0) >= coupon.pointsCost,
+            (req.user.points || 0) >= finalPointsCost,
         });
       })
       .filter(Boolean);
 
     if (sort === 'points_asc') {
-      items.sort((a, b) => a.pointsCost - b.pointsCost);
+      items.sort((a, b) => a.finalPointsCost - b.finalPointsCost);
     } else if (sort === 'points_desc') {
-      items.sort((a, b) => b.pointsCost - a.pointsCost);
+      items.sort((a, b) => b.finalPointsCost - a.finalPointsCost);
     }
 
     return res.json({ coupons: items, points: req.user.points || 0 });
@@ -222,6 +233,8 @@ router.post(
       return res.status(404).json({ message: 'Negocio no disponible.' });
     }
 
+    const finalPointsCost = couponFinalCost(coupon);
+
     const purchased = await CouponPurchase.countDocuments({
       coupon: coupon._id,
       user: req.user._id,
@@ -231,7 +244,7 @@ router.post(
         message: 'Ya alcanzaste el límite de este cupón para tu cuenta.',
       });
     }
-    if ((req.user.points || 0) < coupon.pointsCost) {
+    if ((req.user.points || 0) < finalPointsCost) {
       return res.status(400).json({ message: 'No tienes puntos suficientes.' });
     }
 
@@ -245,8 +258,8 @@ router.post(
     }
 
     const chargedUser = await User.findOneAndUpdate(
-      { _id: req.user._id, points: { $gte: coupon.pointsCost } },
-      { $inc: { points: -coupon.pointsCost } },
+      { _id: req.user._id, points: { $gte: finalPointsCost } },
+      { $inc: { points: -finalPointsCost } },
       { new: true },
     );
     if (!chargedUser) {
@@ -266,7 +279,7 @@ router.post(
         coupon: coupon._id,
         business: coupon.business,
         user: req.user._id,
-        pointsSpent: coupon.pointsCost,
+        pointsSpent: finalPointsCost,
         status: 'acquired',
         acquiredAt: now,
         expiresAt,
@@ -275,6 +288,8 @@ router.post(
           description: coupon.description,
           emoji: coupon.emoji,
           validityDays: coupon.validityDays,
+          pointsCost: coupon.pointsCost,
+          discountPercent: couponDiscount(coupon),
         },
       });
 
@@ -283,7 +298,7 @@ router.post(
         business: coupon.business,
         purchase: purchase._id,
         type: 'coupon_acquire',
-        amount: -coupon.pointsCost,
+        amount: -finalPointsCost,
         description: `Cupón adquirido: ${coupon.title}`,
       });
     } catch (error) {
@@ -291,7 +306,7 @@ router.post(
         Coupon.updateOne({ _id: coupon._id }, { $inc: { stock: 1 } }),
         User.updateOne(
           { _id: req.user._id },
-          { $inc: { points: coupon.pointsCost } },
+          { $inc: { points: finalPointsCost } },
         ),
       ]);
       throw error;

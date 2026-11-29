@@ -96,7 +96,7 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
   };
 }
 
-export function serializeProduct(product, business = null, metrics = {}) {
+export function serializeProduct(product, business = null, metrics = {}, position = null) {
   const prices = getProductPrices(product);
 
   return {
@@ -109,6 +109,8 @@ export function serializeProduct(product, business = null, metrics = {}) {
     businessParish: business?.parish || '',
     businessSector: business?.sector || '',
     categoryId: product.categoryKey,
+    categoryPosition: position?.position ?? null,
+    categoryLabel: position?.categoryLabel ?? null,
     averageScore: metrics.averageScore ?? null,
     score: metrics.score ?? null,
     ratingsCount: metrics.ratingsCount ?? 0,

@@ -20,6 +20,7 @@ import {
   serializeProduct,
 } from '../utils/serializers.js';
 import { evaluateAchievements } from '../utils/loyalty.js';
+import { couponFinalCost } from '../utils/coupons.js';
 import {
   MAX_PRODUCTS_PER_MENU,
   validatePricesInput,
@@ -392,6 +393,8 @@ function serializeBusinessCoupon(coupon, stats = {}) {
     description: coupon.description,
     emoji: coupon.emoji || '🎁',
     pointsCost: coupon.pointsCost,
+    discountPercent: coupon.discountPercent || 0,
+    finalPointsCost: couponFinalCost(coupon),
     stock: coupon.stock,
     perUserLimit: coupon.perUserLimit,
     availableFrom: coupon.availableFrom,
@@ -442,6 +445,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const title = String(req.body?.title || '').trim();
     const pointsCost = Number(req.body?.pointsCost);
+    const discountPercent = Number(req.body?.discountPercent ?? 0);
     const stock = Number(req.body?.stock);
     const perUserLimit = Number(req.body?.perUserLimit ?? 1);
     const validityDays = Number(req.body?.validityDays ?? 30);
@@ -455,6 +459,15 @@ router.post(
     }
     if (!Number.isFinite(stock) || stock < 0) {
       return res.status(400).json({ message: 'El stock no es válido.' });
+    }
+    if (
+      !Number.isFinite(discountPercent) ||
+      discountPercent < 0 ||
+      discountPercent > 90
+    ) {
+      return res.status(400).json({
+        message: 'El descuento debe estar entre 0% y 90%.',
+      });
     }
     if (!Number.isFinite(perUserLimit) || perUserLimit < 1) {
       return res.status(400).json({ message: 'El límite por cliente no es válido.' });
@@ -474,6 +487,7 @@ router.post(
       description: String(req.body?.description || '').trim(),
       emoji: String(req.body?.emoji || '🎁').trim() || '🎁',
       pointsCost,
+      discountPercent: Math.round(discountPercent),
       stock,
       perUserLimit,
       validityDays,
@@ -508,6 +522,7 @@ router.put(
       'description',
       'emoji',
       'pointsCost',
+      'discountPercent',
       'stock',
       'perUserLimit',
       'validityDays',
@@ -516,7 +531,15 @@ router.put(
     ];
     for (const key of allowed) {
       if (req.body[key] !== undefined) {
-        if (['pointsCost', 'stock', 'perUserLimit', 'validityDays'].includes(key)) {
+        if (key === 'discountPercent') {
+          const value = Number(req.body[key]);
+          if (!Number.isFinite(value) || value < 0 || value > 90) {
+            return res.status(400).json({
+              message: 'El descuento debe estar entre 0% y 90%.',
+            });
+          }
+          coupon.discountPercent = Math.round(value);
+        } else if (['pointsCost', 'stock', 'perUserLimit', 'validityDays'].includes(key)) {
           const value = Number(req.body[key]);
           if (!Number.isFinite(value) || value < (key === 'stock' ? 0 : 1)) {
             return res.status(400).json({ message: `Valor no válido para ${key}.` });

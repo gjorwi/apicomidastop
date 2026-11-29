@@ -142,6 +142,7 @@ export function buildCategoryRanking({
   ratings,
   categories,
   categoryKey,
+  minRatings = MIN_RATINGS_FOR_RANKING,
 }) {
   const category = categories.find((item) => item.key === categoryKey);
   const ratingsByProduct = new Map();
@@ -167,7 +168,7 @@ export function buildCategoryRanking({
     .filter(
       (item) =>
         item.metrics.score !== null &&
-        item.metrics.ratingsCount >= MIN_RATINGS_FOR_RANKING,
+        item.metrics.ratingsCount >= minRatings,
     )
     .sort(
       (a, b) =>

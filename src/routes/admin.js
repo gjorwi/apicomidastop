@@ -14,6 +14,7 @@ import {
   RankingSnapshot,
   Rating,
   User,
+  Visit,
 } from '../models/index.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
@@ -27,6 +28,7 @@ import {
   updatePlatformSettings,
 } from '../utils/settings.js';
 import { ACHIEVEMENT_CODES } from '../utils/achievement-catalog.js';
+import { couponFinalCost } from '../utils/coupons.js';
 import {
   serializeBusiness,
   serializeCategory,
@@ -434,6 +436,63 @@ router.get(
       key: business.categoryKey,
     }).lean();
 
+    const [
+      premiumVisits,
+      premiumVotes,
+      premiumFavorites,
+      premiumCouponsAcquired,
+      premiumCouponsRedeemed,
+      commentRatings,
+    ] = await Promise.all([
+      Visit.countDocuments({ business: business._id }),
+      Rating.countDocuments({ business: business._id }),
+      User.countDocuments({ favorites: `local:${business.slug}` }),
+      CouponPurchase.countDocuments({ business: business._id }),
+      CouponPurchase.countDocuments({ business: business._id, status: 'used' }),
+      Rating.find({
+        business: business._id,
+        comment: { $exists: true, $nin: [null, ''] },
+      })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .select('product user score comment createdAt')
+        .lean(),
+    ]);
+
+    const commentProductIds = [
+      ...new Set(commentRatings.map((rating) => String(rating.product))),
+    ];
+    const commentUserIds = [
+      ...new Set(commentRatings.map((rating) => String(rating.user))),
+    ];
+    const [commentProducts, commentUsers] = await Promise.all([
+      commentProductIds.length
+        ? Product.find({ _id: { $in: commentProductIds } })
+            .select('name emoji')
+            .lean()
+        : [],
+      commentUserIds.length
+        ? User.find({ _id: { $in: commentUserIds } })
+            .select('name')
+            .lean()
+        : [],
+    ]);
+    const commentProductMap = new Map(
+      commentProducts.map((product) => [String(product._id), product]),
+    );
+    const commentUserMap = new Map(
+      commentUsers.map((user) => [String(user._id), user]),
+    );
+    const comments = commentRatings.map((rating) => ({
+      id: String(rating._id),
+      productName: commentProductMap.get(String(rating.product))?.name || 'Plato',
+      productEmoji: commentProductMap.get(String(rating.product))?.emoji || '🍽️',
+      score: rating.score,
+      comment: rating.comment,
+      createdAt: rating.createdAt,
+      userName: commentUserMap.get(String(rating.user))?.name || 'Cliente',
+    }));
+
     res.json({
       business: serializeBusiness(business, {}, category),
       range: { days: range, from, to: now },
@@ -449,6 +508,14 @@ router.get(
       ).size,
       totalEvents: events.length,
       topSharedDishes,
+      premium: {
+        visits: premiumVisits,
+        votes: premiumVotes,
+        favorites: premiumFavorites,
+        couponsAcquired: premiumCouponsAcquired,
+        couponsRedeemed: premiumCouponsRedeemed,
+      },
+      comments,
     });
   }),
 );
@@ -463,6 +530,8 @@ function serializeAdminCoupon(coupon, business, stats = {}) {
     description: coupon.description,
     emoji: coupon.emoji || '🎁',
     pointsCost: coupon.pointsCost,
+    discountPercent: coupon.discountPercent || 0,
+    finalPointsCost: couponFinalCost(coupon),
     stock: coupon.stock,
     perUserLimit: coupon.perUserLimit,
     availableFrom: coupon.availableFrom,
@@ -597,6 +666,7 @@ router.post(
 
     const title = String(req.body?.title || '').trim();
     const pointsCost = Number(req.body?.pointsCost);
+    const discountPercent = Number(req.body?.discountPercent ?? 0);
     const stock = Number(req.body?.stock);
     const perUserLimit = Number(req.body?.perUserLimit ?? 1);
     const validityDays = Number(req.body?.validityDays ?? 30);
@@ -608,6 +678,15 @@ router.post(
     }
     if (!Number.isFinite(stock) || stock < 0) {
       return res.status(400).json({ message: 'El stock no es válido.' });
+    }
+    if (
+      !Number.isFinite(discountPercent) ||
+      discountPercent < 0 ||
+      discountPercent > 90
+    ) {
+      return res.status(400).json({
+        message: 'El descuento debe estar entre 0% y 90%.',
+      });
     }
     if (!Number.isFinite(perUserLimit) || perUserLimit < 1) {
       return res.status(400).json({ message: 'El límite por cliente no es válido.' });
@@ -629,6 +708,7 @@ router.post(
       description: String(req.body?.description || '').trim(),
       emoji: String(req.body?.emoji || '🎁').trim() || '🎁',
       pointsCost,
+      discountPercent: Math.round(discountPercent),
       stock,
       perUserLimit,
       validityDays,
@@ -664,6 +744,7 @@ router.put(
       'description',
       'emoji',
       'pointsCost',
+      'discountPercent',
       'stock',
       'perUserLimit',
       'validityDays',
@@ -672,7 +753,15 @@ router.put(
     ];
     for (const key of allowed) {
       if (req.body[key] === undefined) continue;
-      if (['pointsCost', 'stock', 'perUserLimit', 'validityDays'].includes(key)) {
+      if (key === 'discountPercent') {
+        const value = Number(req.body[key]);
+        if (!Number.isFinite(value) || value < 0 || value > 90) {
+          return res.status(400).json({
+            message: 'El descuento debe estar entre 0% y 90%.',
+          });
+        }
+        coupon.discountPercent = Math.round(value);
+      } else if (['pointsCost', 'stock', 'perUserLimit', 'validityDays'].includes(key)) {
         const value = Number(req.body[key]);
         if (!Number.isFinite(value) || value < (key === 'stock' ? 0 : 1)) {
           return res.status(400).json({ message: `Valor no válido para ${key}.` });

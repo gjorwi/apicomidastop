@@ -205,9 +205,19 @@ router.get(
         };
       });
 
-    const items = [...businessAds, ...productPromotions].sort(
-      (a, b) => a.order - b.order,
-    );
+    const shuffledAds = [...businessAds];
+    for (let index = shuffledAds.length - 1; index > 0; index -= 1) {
+      const randomIndex = Math.floor(Math.random() * (index + 1));
+      [shuffledAds[index], shuffledAds[randomIndex]] = [
+        shuffledAds[randomIndex],
+        shuffledAds[index],
+      ];
+    }
+
+    const items = [
+      ...shuffledAds,
+      ...productPromotions.sort((a, b) => a.order - b.order),
+    ];
 
     res.json({ promotions: items });
   }),
@@ -247,6 +257,23 @@ router.get(
         );
       })
       .sort((a, b) => (b.score || 0) - (a.score || 0));
+
+    const byCategory = new Map();
+    for (const item of items) {
+      if (!byCategory.has(item.categoryKey)) byCategory.set(item.categoryKey, []);
+      byCategory.get(item.categoryKey).push(item);
+    }
+    for (const group of byCategory.values()) {
+      group.sort(
+        (a, b) =>
+          (b.score || 0) - (a.score || 0) ||
+          (b.ratingsCount || 0) - (a.ratingsCount || 0),
+      );
+      group.forEach((item, index) => {
+        item.categoryPosition = index + 1;
+        item.categoryLabel = item.category;
+      });
+    }
 
     res.json({ businesses: items });
   }),
@@ -345,15 +372,65 @@ router.get(
       ]),
     );
 
+    const catalog = await getCatalog();
+    const positionsByProduct = new Map();
+    for (const categoryItem of catalog.categories) {
+      const ranking = buildCategoryRanking({
+        products: catalog.products,
+        ratings: catalog.ratings,
+        categories: catalog.categories,
+        categoryKey: categoryItem.key,
+        minRatings: 1,
+      });
+      for (const entry of ranking) {
+        positionsByProduct.set(String(entry.product._id), {
+          position: entry.position,
+          categoryLabel: categoryItem.name,
+        });
+      }
+    }
+
+    const categoryPeers = catalog.businesses
+      .filter((item) => item.categoryKey === business.categoryKey)
+      .map((item) => ({
+        business: item,
+        metrics: businessMetrics(
+          item,
+          catalog.products,
+          catalog.ratings,
+          catalog.categories,
+        ),
+      }))
+      .sort(
+        (a, b) =>
+          (b.metrics.score || 0) - (a.metrics.score || 0) ||
+          (b.metrics.ratingsCount || 0) - (a.metrics.ratingsCount || 0),
+      );
+    const categoryPosition =
+      categoryPeers.findIndex(
+        (item) => String(item.business._id) === String(business._id),
+      ) + 1;
+    const categoryLabel =
+      categoryMap.get(business.categoryKey)?.name || business.categoryKey;
+
     return res.json({
-      business: serializeBusiness(
-        business,
-        metrics,
-        categoryMap.get(business.categoryKey),
-        { withCover: true, withLogo: true },
-      ),
+      business: {
+        ...serializeBusiness(
+          business,
+          metrics,
+          categoryMap.get(business.categoryKey),
+          { withCover: true, withLogo: true },
+        ),
+        categoryPosition: categoryPosition || null,
+        categoryLabel,
+      },
       products: products.map((product) =>
-        serializeProduct(product, business, metricsMap.get(String(product._id))),
+        serializeProduct(
+          product,
+          business,
+          metricsMap.get(String(product._id)),
+          positionsByProduct.get(String(product._id)) || null,
+        ),
       ),
     });
   }),
@@ -533,6 +610,23 @@ router.get(
       ratingsByProduct.get(key).push(rating);
     }
 
+    const positionsByProduct = new Map();
+    for (const categoryItem of categories) {
+      const ranking = buildCategoryRanking({
+        products,
+        ratings,
+        categories,
+        categoryKey: categoryItem.key,
+        minRatings: 1,
+      });
+      for (const entry of ranking) {
+        positionsByProduct.set(String(entry.product._id), {
+          position: entry.position,
+          categoryLabel: categoryItem.name,
+        });
+      }
+    }
+
     const items = products
       .filter((product) => {
         const business = businessMap.get(String(product.business));
@@ -553,7 +647,12 @@ router.get(
           ratingsByProduct.get(String(product._id)) || [],
           categoryMap.get(product.categoryKey)?.average ?? 4.2,
         );
-        return serializeProduct(product, business, metrics);
+        return serializeProduct(
+          product,
+          business,
+          metrics,
+          positionsByProduct.get(String(product._id)) || null,
+        );
       })
       .sort(
         (a, b) =>
@@ -660,6 +759,7 @@ router.post(
     const numericScore = Number(score);
     const normalizedDeviceId = String(deviceId || '').trim();
     const normalizedVisitId = String(visitId || '').trim();
+    const comment = String(req.body?.comment || '').trim().slice(0, 500);
 
     if (!productId || !normalizedDeviceId) {
       return res
@@ -753,6 +853,7 @@ router.post(
       deviceId: normalizedDeviceId,
       period: getPeriod(),
       score: numericScore,
+      comment,
       user: req.user._id,
     });
 
