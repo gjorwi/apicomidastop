@@ -4,7 +4,10 @@ import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
 import { AppConfig, Category, User, Visit } from './models/index.js';
 import { baseCategories } from './data/categories.js';
-import { DEFAULT_SCAN_RADIUS_METERS } from './utils/settings.js';
+import {
+  DEFAULT_COMING_SOON_ENABLED,
+  DEFAULT_SCAN_RADIUS_METERS,
+} from './utils/settings.js';
 
 async function bootstrap() {
   await connectDB();
@@ -18,7 +21,12 @@ async function bootstrap() {
 
   await AppConfig.updateOne(
     { key: 'platform' },
-    { $setOnInsert: { scanRadiusMeters: DEFAULT_SCAN_RADIUS_METERS } },
+    {
+      $setOnInsert: {
+        scanRadiusMeters: DEFAULT_SCAN_RADIUS_METERS,
+        comingSoonEnabled: DEFAULT_COMING_SOON_ENABLED,
+      },
+    },
     { upsert: true },
   );
 

@@ -453,6 +453,7 @@ const AppConfigSchema = new Schema(
   {
     key: { type: String, required: true, unique: true, trim: true },
     scanRadiusMeters: { type: Number, default: 15, min: 1, max: 500 },
+    comingSoonEnabled: { type: Boolean, default: null },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true },

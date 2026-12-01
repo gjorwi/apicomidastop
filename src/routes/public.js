@@ -92,6 +92,19 @@ function businessMetrics(business, products, ratings, categories) {
 }
 
 router.get(
+  '/config',
+  asyncHandler(async (_req, res) => {
+    const settings = await getPlatformSettings();
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      config: {
+        comingSoonEnabled: settings.comingSoonEnabled,
+      },
+    });
+  }),
+);
+
+router.get(
   '/categories',
   asyncHandler(async (_req, res) => {
     const { categories, businesses, products, ratings } = await getCatalog();

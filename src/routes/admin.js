@@ -113,19 +113,36 @@ router.get(
 router.patch(
   '/settings',
   asyncHandler(async (req, res) => {
-    const scanRadiusMeters = Number(req.body?.scanRadiusMeters);
-    if (
-      !Number.isInteger(scanRadiusMeters) ||
-      scanRadiusMeters < 1 ||
-      scanRadiusMeters > 500
-    ) {
+    const { scanRadiusMeters, comingSoonEnabled } = req.body || {};
+    const updates = {};
+
+    if (scanRadiusMeters !== undefined) {
+      const radius = Number(scanRadiusMeters);
+      if (!Number.isInteger(radius) || radius < 1 || radius > 500) {
+        return res.status(400).json({
+          message: 'El radio debe ser un número entero entre 1 y 500 metros.',
+        });
+      }
+      updates.scanRadiusMeters = radius;
+    }
+
+    if (comingSoonEnabled !== undefined) {
+      if (typeof comingSoonEnabled !== 'boolean') {
+        return res.status(400).json({
+          message: 'El estado del modo "próximamente" debe ser verdadero o falso.',
+        });
+      }
+      updates.comingSoonEnabled = comingSoonEnabled;
+    }
+
+    if (Object.keys(updates).length === 0) {
       return res.status(400).json({
-        message: 'El radio debe ser un número entero entre 1 y 500 metros.',
+        message: 'No se recibió ningún cambio para guardar.',
       });
     }
 
     const settings = await updatePlatformSettings({
-      scanRadiusMeters,
+      ...updates,
       updatedBy: req.user._id,
     });
     res.json({ settings });
