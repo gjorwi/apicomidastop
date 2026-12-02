@@ -735,6 +735,7 @@ router.get(
       period: previousPeriod,
     }).lean();
 
+    let previousRanking = [];
     if (previousSnapshot?.rankings?.length) {
       const productIds = previousSnapshot.rankings
         .map((item) => item.product)
@@ -756,7 +757,7 @@ router.get(
         ]),
       );
 
-      const ranking = previousSnapshot.rankings.map((item) => {
+      previousRanking = previousSnapshot.rankings.map((item) => {
         const business = item.business
           ? snapshotBusinessMap.get(String(item.business))
           : null;
@@ -799,37 +800,48 @@ router.get(
             : null,
         };
       });
-
-      return res.json({
-        category: serializeCategory(category),
-        ranking,
-        podiumSource: 'published',
-        podiumPeriod: previousSnapshot.period,
-      });
     }
 
-    const ranking = buildCategoryRanking({
+    const currentRanking = buildCategoryRanking({
       products: availableProducts,
       ratings,
       categories,
       categoryKey: category.key,
       includeUnrated: true,
     }).slice(0, 3);
+    const podiums = {
+      previous: {
+        available: previousRanking.length > 0,
+        source: 'published',
+        period: previousSnapshot?.period || previousPeriod,
+        ranking: previousRanking,
+      },
+      current: {
+        available: true,
+        source: 'live',
+        period: getPeriod(),
+        ranking: currentRanking.map((item) => {
+          const business = businessMap.get(String(item.product.business));
+          return {
+            position: item.position,
+            product: serializeProduct(item.product, business, item.metrics),
+            business: business
+              ? serializeBusiness(business, {}, category)
+              : null,
+          };
+        }),
+      },
+    };
+    const defaultPodium = podiums.previous.available
+      ? podiums.previous
+      : podiums.current;
 
     return res.json({
       category: serializeCategory(category),
-      ranking: ranking.map((item) => {
-        const business = businessMap.get(String(item.product.business));
-        return {
-          position: item.position,
-          product: serializeProduct(item.product, business, item.metrics),
-          business: business
-            ? serializeBusiness(business, {}, category)
-            : null,
-        };
-      }),
-      podiumSource: 'live',
-      podiumPeriod: getPeriod(),
+      ranking: defaultPodium.ranking,
+      podiumSource: defaultPodium.source,
+      podiumPeriod: defaultPodium.period,
+      podiums,
     });
   }),
 );
