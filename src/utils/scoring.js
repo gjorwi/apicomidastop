@@ -43,6 +43,26 @@ export function recencyWeight(date, now = new Date()) {
   return 0.25;
 }
 
+function ratingDate(rating) {
+  return new Date(rating.updatedAt || rating.createdAt);
+}
+
+function latestRatingPerRater(ratings) {
+  const latest = new Map();
+  ratings.forEach((rating, index) => {
+    const identity = rating.user
+      ? `user:${String(rating.user)}`
+      : rating.deviceId
+        ? `device:${rating.deviceId}`
+        : `rating:${rating._id || index}`;
+    const previous = latest.get(identity);
+    if (!previous || ratingDate(rating) > ratingDate(previous)) {
+      latest.set(identity, rating);
+    }
+  });
+  return [...latest.values()];
+}
+
 export function computeProductMetrics(
   product,
   ratings = [],
@@ -51,24 +71,28 @@ export function computeProductMetrics(
 ) {
   const now = new Date(asOf);
   const windowStart = new Date(now.getTime() - RATING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-  const validRatings = ratings.filter((rating) => {
-    const createdAt = new Date(rating.createdAt);
-    return createdAt >= windowStart && createdAt <= now;
-  });
+  // A re-rating in a later month replaces that rater's earlier score instead
+  // of counting as another independent opinion. Filter to the as-of date
+  // before de-duplicating so historical podium reconstruction remains stable.
+  const ratingsAtAsOf = ratings.filter((rating) => ratingDate(rating) <= now);
+  const latestRatings = latestRatingPerRater(ratingsAtAsOf);
+  const validRatings = latestRatings.filter(
+    (rating) => ratingDate(rating) >= windowStart,
+  );
 
   if (!validRatings.length) {
     return {
       averageScore: null,
       score: null,
       ratingsCount: 0,
-      totalRatings: ratings.length,
+      totalRatings: latestRatings.length,
     };
   }
 
   let weightedSum = 0;
   let weightTotal = 0;
   for (const rating of validRatings) {
-    const weight = recencyWeight(rating.createdAt, now);
+    const weight = recencyWeight(ratingDate(rating), now);
     weightedSum += rating.score * weight;
     weightTotal += weight;
   }
@@ -82,7 +106,7 @@ export function computeProductMetrics(
     averageScore: Number(rawAverage.toFixed(2)),
     score: Number(adjustedScore.toFixed(2)),
     ratingsCount: validRatings.length,
-    totalRatings: ratings.length,
+    totalRatings: latestRatings.length,
   };
 }
 

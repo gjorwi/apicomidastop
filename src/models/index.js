@@ -110,6 +110,7 @@ const RatingSchema = new Schema(
     deviceId: { type: String, required: true, trim: true },
     period: { type: String, required: true, index: true },
     score: { type: Number, required: true, min: 1, max: 5 },
+    revisionCount: { type: Number, default: 0, min: 0, max: 1 },
     comment: { type: String, default: '', maxlength: 500 },
     user: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
@@ -125,6 +126,7 @@ RatingSchema.index(
   { product: 1, user: 1, period: 1 },
   { unique: true, partialFilterExpression: { user: { $ne: null } } },
 );
+RatingSchema.index({ business: 1, user: 1, period: 1 });
 
 export const BUSINESS_EVENT_TYPES = [
   'call',

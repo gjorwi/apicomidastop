@@ -135,7 +135,8 @@ El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o
 - Cada escaneo válido registra una visita con 2 votos disponibles y vence a las 24 horas.
 - Solo el primer voto de cada escaneo acredita puntos; el segundo voto cuenta para el ranking pero no vuelve a sumar puntos.
 - Al usar los 2 votos o al vencer el plazo, la visita queda como histórica (`used` o `expired`).
-- Un mismo dispositivo solo puede puntuar una vez cada plato.
+- Cada cliente puede puntuar un plato una vez por mes calendario y cambiar esa puntuación una sola vez durante el mes.
+- Un nuevo voto mensual sustituye el voto anterior de ese cliente al calcular la puntuación del plato; no se cuenta como otra opinión independiente.
 - Escala entera de 1 a 5.
 - El Top 3 usa las calificaciones de los últimos 12 meses, con peso por antigüedad y mínimo de cinco calificaciones.
 - La publicación mensual guarda una captura de los rankings y no altera las capturas anteriores.

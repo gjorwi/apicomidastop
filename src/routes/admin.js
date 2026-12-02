@@ -22,6 +22,7 @@ import { asyncHandler } from '../utils/async-handler.js';
 import {
   buildCategoryRanking,
   computeBusinessMetrics,
+  computeProductMetrics,
   getPeriod,
 } from '../utils/scoring.js';
 import {
@@ -893,15 +894,13 @@ router.get(
     const items = products.map((product) => {
       const business = businessMap.get(String(product.business));
       const productRatings = ratingsByProduct.get(String(product._id)) || [];
-      const averageScore = productRatings.length
-        ? productRatings.reduce((total, rating) => total + rating.score, 0) /
-          productRatings.length
-        : null;
+      const metrics = computeProductMetrics(
+        product,
+        productRatings,
+        categoryMap.get(product.categoryKey)?.average ?? 4.2,
+      );
       return {
-        ...serializeProduct(product, business, {
-          averageScore,
-          ratingsCount: productRatings.length,
-        }),
+        ...serializeProduct(product, business, metrics),
         businessName: business?.name || 'Sin negocio',
         categoryName:
           categoryMap.get(product.categoryKey)?.name || product.categoryKey,

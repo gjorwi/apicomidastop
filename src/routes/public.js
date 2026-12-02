@@ -71,6 +71,50 @@ async function expireStaleVisits(businessId, deviceId) {
   );
 }
 
+async function getCurrentRatingsForBusiness(businessId, userId) {
+  if (!userId) return {};
+
+  const ratings = await Rating.find({
+    business: businessId,
+    period: getPeriod(),
+    user: userId,
+  })
+    .select('product score comment revisionCount')
+    .lean();
+
+  return Object.fromEntries(
+    ratings.map((rating) => {
+      const revisionCount = Number(rating.revisionCount) || 0;
+      return [
+        String(rating.product),
+        {
+          score: rating.score,
+          comment: rating.comment || '',
+          revisionCount,
+          canRevise: revisionCount < 1,
+        },
+      ];
+    }),
+  );
+}
+
+async function rollbackVisitVote(visitId) {
+  const visit = await Visit.findOneAndUpdate(
+    {
+      _id: visitId,
+      votesUsed: { $gt: 0 },
+      closedAt: null,
+    },
+    { $inc: { votesUsed: -1 } },
+    { new: true },
+  );
+
+  if (visit && visit.status === 'used' && visit.votesUsed < visit.maxVotes) {
+    visit.status = 'active';
+    await visit.save();
+  }
+}
+
 async function getCatalog() {
   const [categories, businesses, products, ratings] = await Promise.all([
     Category.find({ isActive: true }).sort({ order: 1, name: 1 }).lean(),
@@ -561,6 +605,10 @@ router.post(
       distanceMeters: Math.round(distance),
       radiusMeters: scanRadiusMeters,
       visit: serializeVisit(visit),
+      ratings: await getCurrentRatingsForBusiness(
+        business._id,
+        req.user?.role === 'client' ? req.user._id : null,
+      ),
     });
   }),
 );
@@ -600,11 +648,18 @@ router.get(
       filter.deviceId = deviceId;
     }
 
-    const visit = await Visit.findOne(filter).sort({ createdAt: -1 });
+    const [visit, ratings] = await Promise.all([
+      Visit.findOne(filter).sort({ createdAt: -1 }),
+      getCurrentRatingsForBusiness(
+        business._id,
+        req.user?.role === 'client' ? req.user._id : null,
+      ),
+    ]);
 
     return res.json({
       visit: visit ? serializeVisit(visit) : null,
       radiusMeters: settings.scanRadiusMeters,
+      ratings,
     });
   }),
 );
@@ -884,13 +939,21 @@ router.get(
 
 router.get(
   '/ratings/:productId',
+  optionalAuth,
   asyncHandler(async (req, res) => {
     const { deviceId, period } = req.query;
-    if (!deviceId) return res.json({ rating: null });
+    const identity =
+      req.user?.role === 'client'
+        ? { user: req.user._id }
+        : deviceId
+          ? { deviceId }
+          : null;
+    if (!identity) return res.json({ rating: null });
+
     const rating = await Rating.findOne({
       product: req.params.productId,
-      deviceId,
       period: period || getPeriod(),
+      ...identity,
     }).lean();
     res.json({
       rating: rating
@@ -899,6 +962,8 @@ router.get(
             productId: String(rating.product),
             score: rating.score,
             period: rating.period,
+            revisionCount: Number(rating.revisionCount) || 0,
+            canRevise: (Number(rating.revisionCount) || 0) < 1,
             updatedAt: rating.updatedAt,
           }
         : null,
@@ -944,22 +1009,75 @@ router.post(
     }
 
     const now = new Date();
+    const period = getPeriod(now);
+    const [userRating, deviceRating, previousUserRating] = await Promise.all([
+      Rating.findOne({
+        product: product._id,
+        period,
+        user: req.user._id,
+      }).lean(),
+      Rating.findOne({
+        product: product._id,
+        period,
+        deviceId: normalizedDeviceId,
+      }).lean(),
+      Rating.findOne({
+        product: product._id,
+        period: { $lt: period },
+        user: req.user._id,
+      })
+        .select('_id period')
+        .sort({ period: -1 })
+        .lean(),
+    ]);
 
-    const existingRating = await Rating.findOne({
-      product: product._id,
-      $or: [{ user: req.user._id }, { deviceId: normalizedDeviceId }],
-    }).lean();
-    if (existingRating) {
+    if (
+      deviceRating &&
+      String(deviceRating.user || '') !== String(req.user._id)
+    ) {
       return res.status(409).json({
         message:
-          'Ya puntuaste este plato con este dispositivo o con tu cuenta. Cada plato admite un solo voto.',
+          'Este dispositivo ya puntuó este plato este mes con otra cuenta.',
+      });
+    }
+
+    if (
+      userRating &&
+      deviceRating &&
+      String(userRating._id) !== String(deviceRating._id)
+    ) {
+      return res.status(409).json({
+        message:
+          'La cuenta y el dispositivo tienen puntuaciones distintas para este plato este mes.',
+      });
+    }
+
+    const existingRating = userRating || deviceRating;
+    const existingRevisionCount = Number(existingRating?.revisionCount) || 0;
+    if (existingRating && existingRevisionCount >= 1) {
+      return res.status(409).json({
+        message:
+          'Ya cambiaste tu puntuación de este plato este mes. Podrás volver a valorarlo el próximo mes.',
+        rating: {
+          score: existingRating.score,
+          revisionCount: existingRevisionCount,
+          canRevise: false,
+        },
+      });
+    }
+    if (existingRating && existingRating.score === numericScore) {
+      return res.status(409).json({
+        message: 'Elige una puntuación distinta para cambiar tu voto.',
       });
     }
 
     const { start: dayStart, end: dayEnd } = getCaracasDayBounds();
     const businessesToday = await Rating.distinct('business', {
       user: req.user._id,
-      createdAt: { $gte: dayStart, $lt: dayEnd },
+      $or: [
+        { createdAt: { $gte: dayStart, $lt: dayEnd } },
+        { updatedAt: { $gte: dayStart, $lt: dayEnd } },
+      ],
     });
     const alreadyRatedThisBusiness = businessesToday.some(
       (businessId) => String(businessId) === String(business._id),
@@ -1004,17 +1122,6 @@ router.post(
       });
     }
 
-    const rating = await Rating.create({
-      product: product._id,
-      business: business._id,
-      visit: activeVisit._id,
-      deviceId: normalizedDeviceId,
-      period: getPeriod(),
-      score: numericScore,
-      comment,
-      user: req.user._id,
-    });
-
     const visit = await Visit.findOneAndUpdate(
       {
         _id: activeVisit._id,
@@ -1027,11 +1134,65 @@ router.post(
     );
 
     if (!visit) {
-      await Rating.deleteOne({ _id: rating._id });
       return res.status(409).json({
         message:
           'Ya usaste los 2 votos de este escaneo. Escanea el QR nuevamente para seguir puntuando otros platos.',
       });
+    }
+
+    let rating;
+    const revised = Boolean(existingRating);
+    try {
+      if (existingRating) {
+        rating = await Rating.findOneAndUpdate(
+          {
+            _id: existingRating._id,
+            period,
+            user: req.user._id,
+            $or: [
+              { revisionCount: { $lt: 1 } },
+              { revisionCount: { $exists: false } },
+            ],
+          },
+          {
+            $set: {
+              score: numericScore,
+              comment,
+              visit: activeVisit._id,
+            },
+            $inc: { revisionCount: 1 },
+          },
+          { new: true },
+        );
+
+        if (!rating) {
+          await rollbackVisitVote(visit._id);
+          return res.status(409).json({
+            message:
+              'Ya cambiaste tu puntuación de este plato este mes. Podrás volver a valorarlo el próximo mes.',
+          });
+        }
+      } else {
+        rating = await Rating.create({
+          product: product._id,
+          business: business._id,
+          visit: activeVisit._id,
+          deviceId: normalizedDeviceId,
+          period,
+          score: numericScore,
+          comment,
+          user: req.user._id,
+        });
+      }
+    } catch (error) {
+      await rollbackVisitVote(visit._id);
+      if (error?.code === 11000) {
+        return res.status(409).json({
+          message:
+            'Ya registraste una puntuación de este plato este mes. Puedes cambiarla una vez durante el mes.',
+        });
+      }
+      throw error;
     }
 
     // Basarse en el contador actualizado atómicamente evita que dos votos
@@ -1081,6 +1242,10 @@ router.post(
         productId: String(product._id),
         score: rating.score,
         period: rating.period,
+        revisionCount: Number(rating.revisionCount) || 0,
+        canRevise: (Number(rating.revisionCount) || 0) < 1,
+        revised,
+        replacesPrevious: Boolean(previousUserRating),
       },
       visit: serializeVisit(visit),
       product: serializeProduct(product, business, metrics),
