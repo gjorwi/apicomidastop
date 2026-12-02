@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
+import { Types } from 'mongoose';
 import {
   BUSINESS_EVENT_TYPES,
   Achievement,
@@ -27,6 +28,12 @@ import {
   getPlatformSettings,
   updatePlatformSettings,
 } from '../utils/settings.js';
+import {
+  BUSINESS_COVER_VARIANTS,
+  getStorageStatus,
+  isStorageConfigured,
+  uploadImageVariants,
+} from '../utils/storage.js';
 import { ACHIEVEMENT_CODES } from '../utils/achievement-catalog.js';
 import { couponFinalCost } from '../utils/coupons.js';
 import {
@@ -150,6 +157,13 @@ router.patch(
 );
 
 router.get(
+  '/storage/status',
+  asyncHandler(async (_req, res) => {
+    res.json({ storage: getStorageStatus() });
+  }),
+);
+
+router.get(
   '/requests',
   asyncHandler(async (req, res) => {
     const filter = req.query.status ? { status: req.query.status } : {};
@@ -207,7 +221,33 @@ router.patch(
 
       const temporaryPassword =
         req.body.password || randomBytes(6).toString('base64url');
+      const businessId = new Types.ObjectId();
+
+      let coverFields = { coverImage: request.coverImage || '' };
+      if (request.coverImage && isStorageConfigured()) {
+        try {
+          const variants = await uploadImageVariants(request.coverImage, {
+            folder: 'negocios',
+            baseName: String(businessId),
+            variants: BUSINESS_COVER_VARIANTS,
+          });
+          coverFields = {
+            coverImage: '',
+            coverImageUrl: variants['portada-detalle']?.url || '',
+            coverCardUrl: variants['portada-card']?.url || '',
+            coverImageKey: variants['portada-detalle']?.key || '',
+            coverCardKey: variants['portada-card']?.key || '',
+          };
+        } catch {
+          return res.status(502).json({
+            message:
+              'No se pudo guardar la portada de la solicitud en el almacenamiento. Intenta de nuevo.',
+          });
+        }
+      }
+
       const business = await Business.create({
+        _id: businessId,
         slug: await uniqueSlug(request.businessName),
         name: request.businessName,
         categoryKey: request.categoryKey,
@@ -216,7 +256,7 @@ router.patch(
         parish: request.parish || '',
         sector: request.sector || '',
         hasDelivery: Boolean(request.hasDelivery),
-        coverImage: request.coverImage || '',
+        ...coverFields,
         location: {
           lat: request.location?.lat ?? null,
           lng: request.location?.lng ?? null,

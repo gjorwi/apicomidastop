@@ -17,6 +17,32 @@ Completa en `.env`:
 - `CLIENT_ORIGIN`, `BUSINESS_ORIGIN`, `ADMIN_ORIGIN`: orígenes permitidos.
 - `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: cuenta administradora inicial.
 - `MONGODB_DNS_SERVERS` (opcional): servidores DNS para reintentar la resolución SRV de Atlas si el sistema falla.
+- `TRUST_PROXY` (opcional): cantidad de proxies delante de la API. Por defecto `1`.
+- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`: credenciales de Cloudflare R2. Si están vacías, las imágenes se guardan como base64 en MongoDB.
+- `R2_BUCKET`: nombre del bucket. Por defecto `comidastop-media`.
+- `R2_PUBLIC_BASE_URL`: dominio público del bucket. Por defecto `https://media.comidastop.app`.
+- `R2_FOLDER` (opcional): carpeta base dentro del bucket. Por defecto `comidastop`.
+- `R2_ENDPOINT` (opcional): endpoint S3 si no se deriva del `R2_ACCOUNT_ID`.
+
+## Imágenes
+
+Con R2 configurado, la API genera y sube dos versiones WebP por imagen:
+
+- Plato: `detalle` (1200 px) y `card` (480 px).
+- Negocio: `portada-detalle` (1200 px), `portada-card` (800 px) y `logo` (300 px).
+
+Las versiones se procesan con `sharp` antes de subirlas a R2. Las claves incluyen un hash del contenido para que el CDN no sirva una imagen vieja después de un reemplazo. Los listados públicos devuelven las URLs de cards y el detalle devuelve la URL grande. Las imágenes antiguas en base64 se siguen mostrando hasta migrarlas.
+
+En Cloudflare configura el bucket `comidastop-media` con el dominio `media.comidastop.app`, desactiva `r2.dev` y usa una regla de caché con `Cache Everything` para ese subdominio.
+
+Para migrar las imágenes existentes:
+
+```powershell
+npm run migrate:images -- --dry-run
+npm run migrate:images
+```
+
+El script conserva el base64 legado hasta que la subida termina correctamente.
 
 ## Instalar y preparar la base
 
@@ -85,6 +111,7 @@ Requieren token de administrador.
 - `GET /admin/stats`
 - `GET /admin/settings`
 - `PATCH /admin/settings`
+- `GET /admin/storage/status`
 - `GET /admin/requests`
 - `PATCH /admin/requests/:id`
 - `GET /admin/businesses`

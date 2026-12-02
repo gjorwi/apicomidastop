@@ -91,12 +91,25 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
         }
       : null,
     createdAt: business.createdAt,
-    ...(options.withCover ? { coverImage: business.coverImage || '' } : {}),
-    ...(options.withLogo ? { logoImage: business.logoImage || '' } : {}),
+    coverImageUrl: business.coverImageUrl || '',
+    coverCardUrl: business.coverCardUrl || '',
+    logoImageUrl: business.logoImageUrl || '',
+    // El base64 legado se mantiene mientras la imagen no se haya migrado.
+    ...(!business.coverImageUrl && (options.withCover || business.coverImage)
+      ? { coverImage: business.coverImage || '' }
+      : {}),
+    ...(options.withLogo && !business.logoImageUrl
+      ? { logoImage: business.logoImage || '' }
+      : {}),
   };
 }
 
-export function serializeProduct(product, business = null, metrics = {}, position = null) {
+export function serializeProduct(
+  product,
+  business = null,
+  metrics = {},
+  position = null,
+) {
   const prices = getProductPrices(product);
 
   return {
@@ -119,7 +132,12 @@ export function serializeProduct(product, business = null, metrics = {}, positio
     prices,
     description: product.description,
     emoji: product.emoji,
-    image: product.image || '',
+    imageUrl: product.imageUrl || '',
+    cardImageUrl: product.cardImageUrl || '',
+    // El base64 legado se mantiene mientras la imagen no se haya migrado.
+    ...(!product.imageUrl && !product.cardImageUrl
+      ? { image: product.image || '' }
+      : {}),
     isActive: product.isActive,
     isAvailable: product.isAvailable,
     createdAt: product.createdAt,

@@ -1,8 +1,5 @@
 export const PRICE_KEYS = ['unique', 'small', 'medium', 'large'];
 
-/** Cantidad máxima de platos activos por menú en esta primera fase. */
-export const MAX_PRODUCTS_PER_MENU = 5;
-
 export function normalizePrices(input = {}) {
   const result = {};
   for (const key of PRICE_KEYS) {

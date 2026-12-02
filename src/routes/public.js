@@ -191,8 +191,8 @@ router.get(
         emoji: business.emoji || '🍽️',
         businessId: business.slug,
         businessName: business.name,
-        logoImage: business.logoImage || '',
-        coverImage: business.coverImage || '',
+        logoImage: business.logoImageUrl || business.logoImage || '',
+        coverImage: business.coverCardUrl || business.coverImage || '',
         order: Number(business.featuredAd?.position) || 1,
       }));
 
@@ -266,7 +266,6 @@ router.get(
           business,
           metrics,
           categoryMap.get(business.categoryKey),
-          { withCover: true },
         );
       })
       .sort((a, b) => (b.score || 0) - (a.score || 0));
@@ -699,7 +698,10 @@ router.get(
     );
     return res.json({
       product: serializeProduct(product, business, metrics),
-      business: serializeBusiness(business, {}, category),
+      business: serializeBusiness(business, {}, category, {
+        withCover: true,
+        withLogo: true,
+      }),
       category: category ? serializeCategory(category) : null,
     });
   }),

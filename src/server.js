@@ -13,10 +13,20 @@ import publicRoutes from './routes/public.js';
 import businessRoutes from './routes/business.js';
 import adminRoutes from './routes/admin.js';
 import { seedAchievements } from './utils/loyalty.js';
+import { getStorageStatus } from './utils/storage.js';
 ///cosas
 
 const app = express();
 const port = Number(process.env.PORT || 4000);
+
+// Render y los rewrites de Next agregan proxies delante de la API.
+// Ajustable con TRUST_PROXY si se agregan más saltos.
+const trustProxy = process.env.TRUST_PROXY;
+const trustProxyNumber = Number(trustProxy);
+app.set(
+  'trust proxy',
+  trustProxy && Number.isFinite(trustProxyNumber) ? trustProxyNumber : 1,
+);
 
 const allowedOrigins = [
   process.env.CLIENT_ORIGIN,
@@ -140,6 +150,13 @@ async function start() {
     });
   }, 5 * 60 * 1000);
   expiryTimer.unref?.();
+
+  const storage = getStorageStatus();
+  console.log(
+    storage.configured
+      ? `Almacenamiento R2 configurado: ${storage.bucket} · ${storage.publicBaseUrl}`
+      : 'Almacenamiento R2 no configurado. Las imágenes se guardarán como base64.',
+  );
 
   app.listen(port, () => {
     console.log(`API dóndecomo escuchando en http://localhost:${port}/api`);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { Types } from 'mongoose';
 import {
   Business,
   Category,
@@ -21,10 +22,20 @@ import {
 } from '../utils/serializers.js';
 import { evaluateAchievements } from '../utils/loyalty.js';
 import { couponFinalCost } from '../utils/coupons.js';
+import { validatePricesInput } from '../utils/prices.js';
 import {
-  MAX_PRODUCTS_PER_MENU,
-  validatePricesInput,
-} from '../utils/prices.js';
+  BUSINESS_COVER_VARIANTS,
+  BUSINESS_LOGO_VARIANTS,
+  PRODUCT_IMAGE_VARIANTS,
+  destroyStorageImages,
+  isStorageConfigured,
+  uploadImageVariants,
+} from '../utils/storage.js';
+import {
+  productUploadDailyLimiter,
+  productUploadLimiter,
+  profileImageLimiter,
+} from '../middleware/rate-limit.js';
 
 const router = Router();
 
@@ -85,7 +96,11 @@ async function businessBundle(business) {
     ),
     serializedProducts: products
       .map((product) =>
-        serializeProduct(product, business, metricsMap.get(String(product._id))),
+        serializeProduct(
+          product,
+          business,
+          metricsMap.get(String(product._id)),
+        ),
       )
       .sort((a, b) => a.name.localeCompare(b.name, 'es')),
   };
@@ -111,15 +126,13 @@ router.get(
         availableProducts: bundle.metrics.availableProducts,
         categories: bundle.metrics.categories,
       },
-      limits: {
-        maxProducts: MAX_PRODUCTS_PER_MENU,
-      },
     });
   }),
 );
 
 router.put(
   '/me',
+  profileImageLimiter,
   asyncHandler(async (req, res) => {
     const allowed = [
       'name',
@@ -137,8 +150,6 @@ router.put(
       'sector',
       'categoryOther',
       'hasDelivery',
-      'coverImage',
-      'logoImage',
       'locationReference',
       'location',
     ];
@@ -150,6 +161,81 @@ router.put(
     if (!isValidImage(req.body.logoImage)) {
       return res.status(400).json({
         message: 'El logo debe ser JPG, PNG o WebP y pesar menos de 500 KB.',
+      });
+    }
+
+    try {
+      if (req.body.coverImage !== undefined) {
+        if (req.body.coverImage === '') {
+          await destroyStorageImages([
+            req.business.coverImageKey,
+            req.business.coverCardKey,
+          ]);
+          req.business.coverImage = '';
+          req.business.coverImageUrl = '';
+          req.business.coverCardUrl = '';
+          req.business.coverImageKey = '';
+          req.business.coverCardKey = '';
+        } else if (isStorageConfigured()) {
+          const previousKeys = [
+            req.business.coverImageKey,
+            req.business.coverCardKey,
+          ].filter(Boolean);
+          const variants = await uploadImageVariants(req.body.coverImage, {
+            folder: 'negocios',
+            baseName: String(req.business._id),
+            variants: BUSINESS_COVER_VARIANTS,
+          });
+          const detail = variants['portada-detalle'];
+          const card = variants['portada-card'];
+          const newKeys = [detail?.key, card?.key].filter(Boolean);
+          await destroyStorageImages(
+            previousKeys.filter((key) => !newKeys.includes(key)),
+          );
+          req.business.coverImage = '';
+          req.business.coverImageUrl = detail?.url || '';
+          req.business.coverCardUrl = card?.url || '';
+          req.business.coverImageKey = detail?.key || '';
+          req.business.coverCardKey = card?.key || '';
+        } else {
+          req.business.coverImage = req.body.coverImage;
+          req.business.coverImageUrl = '';
+          req.business.coverCardUrl = '';
+          req.business.coverImageKey = '';
+          req.business.coverCardKey = '';
+        }
+      }
+
+      if (req.body.logoImage !== undefined) {
+        if (req.body.logoImage === '') {
+          await destroyStorageImages([req.business.logoImageKey]);
+          req.business.logoImage = '';
+          req.business.logoImageUrl = '';
+          req.business.logoImageKey = '';
+        } else if (isStorageConfigured()) {
+          const previousKey = req.business.logoImageKey;
+          const variants = await uploadImageVariants(req.body.logoImage, {
+            folder: 'negocios',
+            baseName: String(req.business._id),
+            variants: BUSINESS_LOGO_VARIANTS,
+          });
+          const logo = variants.logo;
+          if (previousKey && previousKey !== logo?.key) {
+            await destroyStorageImages([previousKey]);
+          }
+          req.business.logoImage = '';
+          req.business.logoImageUrl = logo?.url || '';
+          req.business.logoImageKey = logo?.key || '';
+        } else {
+          req.business.logoImage = req.body.logoImage;
+          req.business.logoImageUrl = '';
+          req.business.logoImageKey = '';
+        }
+      }
+    } catch {
+      return res.status(502).json({
+        message:
+          'No se pudo guardar la imagen en el almacenamiento. Intenta de nuevo.',
       });
     }
     const deliveryFeeFields = [
@@ -196,7 +282,12 @@ router.put(
       if (req.body[key] !== undefined) req.business[key] = req.body[key];
     }
     await req.business.save();
-    res.json({ business: serializeBusiness(req.business) });
+    res.json({
+      business: serializeBusiness(req.business, {}, null, {
+        withCover: true,
+        withLogo: true,
+      }),
+    });
   }),
 );
 
@@ -219,6 +310,8 @@ router.get(
 
 router.post(
   '/me/products',
+  productUploadLimiter,
+  productUploadDailyLimiter,
   asyncHandler(async (req, res) => {
     const {
       name,
@@ -272,19 +365,35 @@ router.post(
     }
 
     const isActive = req.body.isActive ?? true;
-    if (isActive) {
-      const activeCount = await Product.countDocuments({
-        business: req.business._id,
-        isActive: true,
-      });
-      if (activeCount >= MAX_PRODUCTS_PER_MENU) {
-        return res.status(400).json({
-          message: `Tu menú permite hasta ${MAX_PRODUCTS_PER_MENU} platos activos. Oculta o elimina uno antes de agregar otro.`,
-        });
+    const productId = new Types.ObjectId();
+
+    let imageFields = { image: image || '' };
+    if (image) {
+      if (isStorageConfigured()) {
+        try {
+          const variants = await uploadImageVariants(image, {
+            folder: 'platos',
+            baseName: String(productId),
+            variants: PRODUCT_IMAGE_VARIANTS,
+          });
+          imageFields = {
+            image: '',
+            imageUrl: variants.detalle?.url || '',
+            cardImageUrl: variants.card?.url || '',
+            imageKey: variants.detalle?.key || '',
+            cardImageKey: variants.card?.key || '',
+          };
+        } catch {
+          return res.status(502).json({
+            message:
+              'No se pudo guardar la imagen en el almacenamiento. Intenta de nuevo.',
+          });
+        }
       }
     }
 
     const product = await Product.create({
+      _id: productId,
       business: req.business._id,
       categoryKey,
       name,
@@ -292,16 +401,20 @@ router.post(
       price: basePrice,
       prices,
       emoji: emoji || '🍽️',
-      image: image || '',
+      ...imageFields,
       isAvailable: req.body.isAvailable ?? true,
       isActive,
     });
-    res.status(201).json({ product: serializeProduct(product, req.business, {}) });
+    res.status(201).json({
+      product: serializeProduct(product, req.business, {}),
+    });
   }),
 );
 
 router.put(
   '/me/products/:id',
+  productUploadLimiter,
+  productUploadDailyLimiter,
   asyncHandler(async (req, res) => {
     const product = await Product.findOne({
       _id: req.params.id,
@@ -315,7 +428,6 @@ router.put(
       'description',
       'categoryKey',
       'emoji',
-      'image',
       'isActive',
       'isAvailable',
     ];
@@ -344,22 +456,58 @@ router.put(
         large: null,
       };
     }
-    if (req.body.isActive === true && product.isActive !== true) {
-      const activeCount = await Product.countDocuments({
-        business: req.business._id,
-        isActive: true,
-      });
-      if (activeCount >= MAX_PRODUCTS_PER_MENU) {
-        return res.status(400).json({
-          message: `Tu menú permite hasta ${MAX_PRODUCTS_PER_MENU} platos activos. Oculta o elimina uno antes de activar otro.`,
-        });
+
+    if (req.body.image !== undefined) {
+      if (req.body.image === '') {
+        await destroyStorageImages([product.imageKey, product.cardImageKey]);
+        product.image = '';
+        product.imageUrl = '';
+        product.cardImageUrl = '';
+        product.imageKey = '';
+        product.cardImageKey = '';
+      } else if (isStorageConfigured()) {
+        try {
+          const previousKeys = [product.imageKey, product.cardImageKey].filter(
+            Boolean,
+          );
+          const variants = await uploadImageVariants(req.body.image, {
+            folder: 'platos',
+            baseName: String(product._id),
+            variants: PRODUCT_IMAGE_VARIANTS,
+          });
+          const detail = variants.detalle;
+          const card = variants.card;
+          const newKeys = [detail?.key, card?.key].filter(Boolean);
+          await destroyStorageImages(
+            previousKeys.filter((key) => !newKeys.includes(key)),
+          );
+          product.image = '';
+          product.imageUrl = detail?.url || '';
+          product.cardImageUrl = card?.url || '';
+          product.imageKey = detail?.key || '';
+          product.cardImageKey = card?.key || '';
+        } catch {
+          return res.status(502).json({
+            message:
+              'No se pudo guardar la imagen en el almacenamiento. Intenta de nuevo.',
+          });
+        }
+      } else {
+        product.image = req.body.image;
+        product.imageUrl = '';
+        product.cardImageUrl = '';
+        product.imageKey = '';
+        product.cardImageKey = '';
       }
     }
+
     for (const key of allowed) {
       if (req.body[key] !== undefined) product[key] = req.body[key];
     }
     await product.save();
-    res.json({ product: serializeProduct(product, req.business, {}) });
+    res.json({
+      product: serializeProduct(product, req.business, {}),
+    });
   }),
 );
 
