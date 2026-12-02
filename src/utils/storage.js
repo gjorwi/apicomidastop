@@ -1,22 +1,25 @@
 import { createHash } from 'node:crypto';
 import {
   DeleteObjectCommand,
+  HeadBucketCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import sharp from 'sharp';
 
 const ACCOUNT_ID = process.env.R2_ACCOUNT_ID || '';
+const ACCOUNT_ID_IS_VALID = /^[0-9a-f]{32}$/i.test(ACCOUNT_ID);
 const ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID || '';
 const SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY || '';
 const BUCKET = process.env.R2_BUCKET || 'comidastop-media';
 const PUBLIC_BASE_URL = (
   process.env.R2_PUBLIC_BASE_URL || 'https://media.comidastop.app'
 ).replace(/\/+$/, '');
-const ENDPOINT = (
-  process.env.R2_ENDPOINT ||
-  (ACCOUNT_ID ? `https://${ACCOUNT_ID}.r2.cloudflarestorage.com` : '')
-).replace(/\/+$/, '');
+const EXPLICIT_ENDPOINT = (process.env.R2_ENDPOINT || '').replace(/\/+$/, '');
+const DERIVED_ENDPOINT = ACCOUNT_ID_IS_VALID
+  ? `https://${ACCOUNT_ID}.r2.cloudflarestorage.com`
+  : '';
+const ENDPOINT = EXPLICIT_ENDPOINT || DERIVED_ENDPOINT;
 const REGION = process.env.R2_REGION || 'auto';
 const BASE_FOLDER = (process.env.R2_FOLDER || 'comidastop')
   .replace(/^\/+|\/+$/g, '');
@@ -53,11 +56,47 @@ export function isStorageConfigured() {
 }
 
 export function getStorageStatus() {
+  const missing = [];
+  if (!EXPLICIT_ENDPOINT && !ACCOUNT_ID_IS_VALID) {
+    missing.push(
+      ACCOUNT_ID
+        ? 'R2_ACCOUNT_ID (debe ser el ID de 32 caracteres hex, no un token)'
+        : 'R2_ACCOUNT_ID',
+    );
+  }
+  if (!ACCESS_KEY_ID) missing.push('R2_ACCESS_KEY_ID');
+  if (!SECRET_ACCESS_KEY) missing.push('R2_SECRET_ACCESS_KEY');
+  if (!BUCKET) missing.push('R2_BUCKET');
+  if (!PUBLIC_BASE_URL) missing.push('R2_PUBLIC_BASE_URL');
+
   return {
     configured: isStorageConfigured(),
     bucket: BUCKET,
     publicBaseUrl: PUBLIC_BASE_URL,
+    missing,
+    error: missing.length ? `Configuración R2 incompleta: ${missing.join(', ')}` : null,
   };
+}
+
+export async function checkStorageConnection() {
+  if (!isStorageConfigured()) {
+    return {
+      ok: false,
+      error: getStorageStatus().error || 'R2 no está configurado.',
+    };
+  }
+
+  try {
+    await getClient().send(new HeadBucketCommand({ Bucket: BUCKET }));
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      status: error.$metadata?.httpStatusCode || null,
+      code: error.name || null,
+      error: error.message || 'No se pudo conectar con R2.',
+    };
+  }
 }
 
 function getClient() {

@@ -30,6 +30,7 @@ import {
 } from '../utils/settings.js';
 import {
   BUSINESS_COVER_VARIANTS,
+  checkStorageConnection,
   getStorageStatus,
   isStorageConfigured,
   uploadImageVariants,
@@ -164,6 +165,13 @@ router.get(
 );
 
 router.get(
+  '/storage/check',
+  asyncHandler(async (_req, res) => {
+    res.json(await checkStorageConnection());
+  }),
+);
+
+router.get(
   '/requests',
   asyncHandler(async (req, res) => {
     const filter = req.query.status ? { status: req.query.status } : {};
@@ -238,7 +246,8 @@ router.patch(
             coverImageKey: variants['portada-detalle']?.key || '',
             coverCardKey: variants['portada-card']?.key || '',
           };
-        } catch {
+        } catch (error) {
+          console.error('Error subiendo portada de solicitud a R2:', error);
           return res.status(502).json({
             message:
               'No se pudo guardar la portada de la solicitud en el almacenamiento. Intenta de nuevo.',

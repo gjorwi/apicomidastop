@@ -232,7 +232,8 @@ router.put(
           req.business.logoImageKey = '';
         }
       }
-    } catch {
+    } catch (error) {
+      console.error('Error subiendo imagen de negocio a R2:', error);
       return res.status(502).json({
         message:
           'No se pudo guardar la imagen en el almacenamiento. Intenta de nuevo.',
@@ -383,7 +384,8 @@ router.post(
             imageKey: variants.detalle?.key || '',
             cardImageKey: variants.card?.key || '',
           };
-        } catch {
+        } catch (error) {
+          console.error('Error subiendo imagen de plato a R2:', error);
           return res.status(502).json({
             message:
               'No se pudo guardar la imagen en el almacenamiento. Intenta de nuevo.',
@@ -486,7 +488,8 @@ router.put(
           product.cardImageUrl = card?.url || '';
           product.imageKey = detail?.key || '';
           product.cardImageKey = card?.key || '';
-        } catch {
+        } catch (error) {
+          console.error('Error actualizando imagen de plato en R2:', error);
           return res.status(502).json({
             message:
               'No se pudo guardar la imagen en el almacenamiento. Intenta de nuevo.',
