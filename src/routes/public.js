@@ -20,6 +20,7 @@ import {
 } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import {
+  MAX_BUSINESSES_PER_DAY,
   awardRatingPoints,
   evaluateAchievements,
   getCaracasDayBounds,
@@ -823,10 +824,12 @@ router.post(
     const alreadyRatedThisBusiness = businessesToday.some(
       (businessId) => String(businessId) === String(business._id),
     );
-    if (!alreadyRatedThisBusiness && businessesToday.length >= 2) {
+    if (
+      !alreadyRatedThisBusiness &&
+      businessesToday.length >= MAX_BUSINESSES_PER_DAY
+    ) {
       return res.status(409).json({
-        message:
-          'Solo puedes puntuar 2 negocios distintos por día. Vuelve mañana para puntuar otro local.',
+        message: `Solo puedes puntuar ${MAX_BUSINESSES_PER_DAY} negocios distintos por día. Vuelve mañana para puntuar otro local.`,
       });
     }
 
@@ -860,6 +863,10 @@ router.post(
           'Ya usaste los 2 votos de este escaneo. Escanea el QR nuevamente para seguir puntuando otros platos.',
       });
     }
+
+    // Solo el primer voto de cada escaneo acredita puntos. El segundo voto
+    // cuenta para el ranking, pero no vuelve a sumar puntos.
+    const isFirstVoteOfVisit = (activeVisit.votesUsed ?? 0) === 0;
 
     const rating = await Rating.create({
       product: product._id,
@@ -900,13 +907,15 @@ router.post(
     let pointsBalance = 0;
     let achievementsUnlocked = [];
     try {
-      const pointsResult = await awardRatingPoints({
-        userId: req.user._id,
-        businessId: business._id,
-        ratingId: rating._id,
-        firstBusinessRating,
-      });
-      pointsEarned = pointsResult.pointsEarned;
+      if (isFirstVoteOfVisit) {
+        const pointsResult = await awardRatingPoints({
+          userId: req.user._id,
+          businessId: business._id,
+          ratingId: rating._id,
+          firstBusinessRating,
+        });
+        pointsEarned = pointsResult.user ? pointsResult.pointsEarned : 0;
+      }
       achievementsUnlocked = await evaluateAchievements(req.user._id);
       const updatedUser = await User.findById(req.user._id)
         .select('points')

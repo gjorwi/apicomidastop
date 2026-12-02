@@ -133,6 +133,7 @@ El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o
 - Antes de votar, el cliente debe escanear el QR del local con la ubicación activada.
 - El escaneo se valida contra la ubicación del negocio y solo se habilita si el cliente está dentro del radio configurado (15 metros por defecto, configurable desde `/admin/settings`).
 - Cada escaneo válido registra una visita con 2 votos disponibles y vence a las 24 horas.
+- Solo el primer voto de cada escaneo acredita puntos; el segundo voto cuenta para el ranking pero no vuelve a sumar puntos.
 - Al usar los 2 votos o al vencer el plazo, la visita queda como histórica (`used` o `expired`).
 - Un mismo dispositivo solo puede puntuar una vez cada plato.
 - Escala entera de 1 a 5.

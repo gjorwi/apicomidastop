@@ -18,6 +18,11 @@ import { buildCategoryRanking } from './scoring.js';
 export const POINTS_WELCOME = 10;
 export const POINTS_FIRST_BUSINESS_RATING = 20;
 export const POINTS_RATING = 10;
+export const MAX_BUSINESSES_PER_DAY = 2;
+// Solo el primer voto de cada escaneo acredita puntos. El máximo diario
+// supone dos negocios nuevos por día.
+export const MAX_DAILY_RATING_POINTS =
+  MAX_BUSINESSES_PER_DAY * POINTS_FIRST_BUSINESS_RATING;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

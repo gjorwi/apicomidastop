@@ -36,6 +36,10 @@ import {
   uploadImageVariants,
 } from '../utils/storage.js';
 import { ACHIEVEMENT_CODES } from '../utils/achievement-catalog.js';
+import {
+  MAX_DAILY_RATING_POINTS,
+  POINTS_WELCOME,
+} from '../utils/loyalty.js';
 import { couponFinalCost } from '../utils/coupons.js';
 import {
   serializeBusiness,
@@ -924,15 +928,35 @@ router.get(
       businesses.map((business) => [String(business._id), business]),
     );
 
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+
     res.json({
       users: users.map((user) => {
         const business = user.business
           ? businessMap.get(String(user.business))
           : null;
+        const points = Number(user.points) || 0;
+        const createdAt = user.createdAt
+          ? new Date(user.createdAt).getTime()
+          : now;
+        const daysSinceRegistration = Math.max(
+          1,
+          Math.ceil((now - createdAt) / dayMs),
+        );
+        const maxExpectedPoints =
+          POINTS_WELCOME + daysSinceRegistration * MAX_DAILY_RATING_POINTS;
         return {
           ...serializeUser(user),
+          points,
           businessName: business?.name || null,
           businessSlug: business?.slug || null,
+          daysSinceRegistration,
+          pointsPerDay: Number(
+            (points / daysSinceRegistration).toFixed(2),
+          ),
+          maxExpectedPoints,
+          aboveExpected: points > maxExpectedPoints,
         };
       }),
     });
