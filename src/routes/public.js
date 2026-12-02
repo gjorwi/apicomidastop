@@ -34,6 +34,7 @@ import {
   computeProductMetrics,
   getPeriod,
   getPreviousPeriod,
+  getPreviousPeriodEnd,
 } from '../utils/scoring.js';
 import {
   serializeBusiness,
@@ -730,6 +731,7 @@ router.get(
     );
 
     const previousPeriod = getPreviousPeriod();
+    const previousPeriodEnd = getPreviousPeriodEnd();
     const previousSnapshot = await RankingSnapshot.findOne({
       categoryKey: category.key,
       period: previousPeriod,
@@ -802,6 +804,38 @@ router.get(
       });
     }
 
+    let previousSource = previousRanking.length ? 'published' : 'live';
+    if (!previousRanking.length) {
+      const historicalProducts = availableProducts.filter(
+        (product) =>
+          new Date(product.createdAt || 0) <= previousPeriodEnd,
+      );
+      const reconstructedRanking = buildCategoryRanking({
+        products: historicalProducts,
+        ratings,
+        categories,
+        categoryKey: category.key,
+        includeUnrated: true,
+        asOf: previousPeriodEnd,
+      }).slice(0, 3);
+
+      // Si no había puntuaciones válidas al cierre del periodo anterior,
+      // no presentamos el orden por antigüedad como si hubiera sido un podio.
+      if (reconstructedRanking.some((item) => item.metrics.ratingsCount > 0)) {
+        previousRanking = reconstructedRanking.map((item) => {
+          const business = businessMap.get(String(item.product.business));
+          return {
+            position: item.position,
+            product: serializeProduct(item.product, business, item.metrics),
+            business: business
+              ? serializeBusiness(business, {}, category)
+              : null,
+          };
+        });
+        previousSource = 'reconstructed';
+      }
+    }
+
     const currentRanking = buildCategoryRanking({
       products: availableProducts,
       ratings,
@@ -812,8 +846,10 @@ router.get(
     const podiums = {
       previous: {
         available: previousRanking.length > 0,
-        source: 'published',
-        period: previousSnapshot?.period || previousPeriod,
+        source: previousSource,
+        period: previousSnapshot?.rankings?.length
+          ? previousSnapshot.period
+          : previousPeriod,
         ranking: previousRanking,
       },
       current: {

@@ -21,6 +21,11 @@ export function getPreviousPeriod(date = new Date()) {
   ).padStart(2, '0')}`;
 }
 
+export function getPreviousPeriodEnd(date = new Date()) {
+  const [year, month] = getPeriod(date).split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, 1, 4, 0, 0, 0) - 1);
+}
+
 export function periodLabel(period) {
   if (!period) return '';
   const [year, month] = period.split('-').map(Number);
@@ -38,10 +43,18 @@ export function recencyWeight(date, now = new Date()) {
   return 0.25;
 }
 
-export function computeProductMetrics(product, ratings = [], categoryAverage = 4.2) {
-  const now = new Date();
+export function computeProductMetrics(
+  product,
+  ratings = [],
+  categoryAverage = 4.2,
+  asOf = new Date(),
+) {
+  const now = new Date(asOf);
   const windowStart = new Date(now.getTime() - RATING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-  const validRatings = ratings.filter((rating) => new Date(rating.createdAt) >= windowStart);
+  const validRatings = ratings.filter((rating) => {
+    const createdAt = new Date(rating.createdAt);
+    return createdAt >= windowStart && createdAt <= now;
+  });
 
   if (!validRatings.length) {
     return {
@@ -152,6 +165,7 @@ export function buildCategoryRanking({
   categoryKey,
   minRatings = MIN_RATINGS_FOR_RANKING,
   includeUnrated = false,
+  asOf = new Date(),
 }) {
   const category = categories.find((item) => item.key === categoryKey);
   const ratingsByProduct = new Map();
@@ -164,13 +178,16 @@ export function buildCategoryRanking({
   return products
     .filter(
       (product) =>
-        product.categoryKey === categoryKey && product.isActive !== false,
+        product.categoryKey === categoryKey &&
+        product.isActive !== false &&
+        new Date(product.createdAt || 0) <= asOf,
     )
     .map((product) => {
       const metrics = computeProductMetrics(
         product,
         ratingsByProduct.get(String(product._id)) || [],
         category?.average ?? 4.2,
+        asOf,
       );
       return { product, metrics };
     })
