@@ -10,6 +10,7 @@ import {
   Product,
   Promotion,
   Rating,
+  RankingSnapshot,
   User,
   Visit,
 } from '../models/index.js';
@@ -32,6 +33,7 @@ import {
   computeBusinessMetrics,
   computeProductMetrics,
   getPeriod,
+  getPreviousPeriod,
 } from '../utils/scoring.js';
 import {
   serializeBusiness,
@@ -121,10 +123,11 @@ router.get(
 
     const items = categories.map((category) => {
       const ranking = buildCategoryRanking({
-        products,
+        products: availableProducts,
         ratings,
         categories,
         categoryKey: category.key,
+        includeUnrated: true,
       }).slice(0, 1);
       const top = ranking[0];
       const business = top
@@ -719,11 +722,98 @@ router.get(
     const businessMap = new Map(
       businesses.map((business) => [String(business._id), business]),
     );
+    const approvedBusinessIds = new Set(
+      businesses.map((business) => String(business._id)),
+    );
+    const availableProducts = products.filter((product) =>
+      approvedBusinessIds.has(String(product.business)),
+    );
+
+    const previousPeriod = getPreviousPeriod();
+    const previousSnapshot = await RankingSnapshot.findOne({
+      categoryKey: category.key,
+      period: previousPeriod,
+    }).lean();
+
+    if (previousSnapshot?.rankings?.length) {
+      const productIds = previousSnapshot.rankings
+        .map((item) => item.product)
+        .filter(Boolean);
+      const snapshotBusinessIds = previousSnapshot.rankings
+        .map((item) => item.business)
+        .filter(Boolean);
+      const [snapshotProducts, snapshotBusinesses] = await Promise.all([
+        Product.find({ _id: { $in: productIds } }).lean(),
+        Business.find({ _id: { $in: snapshotBusinessIds } }).lean(),
+      ]);
+      const snapshotProductMap = new Map(
+        snapshotProducts.map((product) => [String(product._id), product]),
+      );
+      const snapshotBusinessMap = new Map(
+        snapshotBusinesses.map((business) => [
+          String(business._id),
+          business,
+        ]),
+      );
+
+      const ranking = previousSnapshot.rankings.map((item) => {
+        const business = item.business
+          ? snapshotBusinessMap.get(String(item.business))
+          : null;
+        const storedProduct = item.product
+          ? snapshotProductMap.get(String(item.product))
+          : null;
+        const product = storedProduct
+          ? { ...storedProduct, name: item.productName || storedProduct.name }
+          : {
+              _id: item.product,
+              business: item.business,
+              categoryKey: category.key,
+              name: item.productName || 'Plato',
+              description: '',
+              emoji: '🍽️',
+              prices: {},
+              price: null,
+              isActive: false,
+              isAvailable: false,
+            };
+
+        const serializedProduct = serializeProduct(
+          product,
+          business,
+          {
+            score: item.score ?? null,
+            averageScore: item.score ?? null,
+            ratingsCount: item.ratingsCount ?? 0,
+            totalRatings: item.ratingsCount ?? 0,
+          },
+        );
+        serializedProduct.businessName =
+          item.businessName || business?.name || 'Establecimiento';
+
+        return {
+          position: item.position,
+          product: serializedProduct,
+          business: business
+            ? serializeBusiness(business, {}, category)
+            : null,
+        };
+      });
+
+      return res.json({
+        category: serializeCategory(category),
+        ranking,
+        podiumSource: 'published',
+        podiumPeriod: previousSnapshot.period,
+      });
+    }
+
     const ranking = buildCategoryRanking({
-      products,
+      products: availableProducts,
       ratings,
       categories,
       categoryKey: category.key,
+      includeUnrated: true,
     }).slice(0, 3);
 
     return res.json({
@@ -738,6 +828,8 @@ router.get(
             : null,
         };
       }),
+      podiumSource: 'live',
+      podiumPeriod: getPeriod(),
     });
   }),
 );
@@ -864,10 +956,6 @@ router.post(
       });
     }
 
-    // Solo el primer voto de cada escaneo acredita puntos. El segundo voto
-    // cuenta para el ranking, pero no vuelve a sumar puntos.
-    const isFirstVoteOfVisit = (activeVisit.votesUsed ?? 0) === 0;
-
     const rating = await Rating.create({
       product: product._id,
       business: business._id,
@@ -897,6 +985,10 @@ router.post(
           'Ya usaste los 2 votos de este escaneo. Escanea el QR nuevamente para seguir puntuando otros platos.',
       });
     }
+
+    // Basarse en el contador actualizado atómicamente evita que dos votos
+    // simultáneos de una misma visita acrediten puntos los dos.
+    const isFirstVoteOfVisit = visit.votesUsed === 1;
 
     if (visit.votesUsed >= visit.maxVotes) {
       visit.status = 'used';

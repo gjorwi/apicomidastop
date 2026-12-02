@@ -13,6 +13,14 @@ export function getPeriod(date = new Date()) {
   return `${year}-${month}`;
 }
 
+export function getPreviousPeriod(date = new Date()) {
+  const [year, month] = getPeriod(date).split('-').map(Number);
+  const previous = new Date(Date.UTC(year, month - 2, 1));
+  return `${previous.getUTCFullYear()}-${String(
+    previous.getUTCMonth() + 1,
+  ).padStart(2, '0')}`;
+}
+
 export function periodLabel(period) {
   if (!period) return '';
   const [year, month] = period.split('-').map(Number);
@@ -143,6 +151,7 @@ export function buildCategoryRanking({
   categories,
   categoryKey,
   minRatings = MIN_RATINGS_FOR_RANKING,
+  includeUnrated = false,
 }) {
   const category = categories.find((item) => item.key === categoryKey);
   const ratingsByProduct = new Map();
@@ -167,14 +176,32 @@ export function buildCategoryRanking({
     })
     .filter(
       (item) =>
-        item.metrics.score !== null &&
-        item.metrics.ratingsCount >= minRatings,
+        includeUnrated
+          ? true
+          : item.metrics.score !== null &&
+            item.metrics.ratingsCount >= minRatings,
     )
-    .sort(
-      (a, b) =>
-        b.metrics.score - a.metrics.score ||
-        b.metrics.ratingsCount - a.metrics.ratingsCount,
-    )
+    .sort((a, b) => {
+      const aRated = a.metrics.score !== null;
+      const bRated = b.metrics.score !== null;
+      if (aRated !== bRated) return aRated ? -1 : 1;
+
+      if (aRated) {
+        const scoreDifference = b.metrics.score - a.metrics.score;
+        if (scoreDifference) return scoreDifference;
+
+        const ratingsDifference =
+          b.metrics.ratingsCount - a.metrics.ratingsCount;
+        if (ratingsDifference) return ratingsDifference;
+      }
+
+      const aCreatedAt = new Date(a.product.createdAt || 0).getTime();
+      const bCreatedAt = new Date(b.product.createdAt || 0).getTime();
+      return (
+        aCreatedAt - bCreatedAt ||
+        String(a.product._id).localeCompare(String(b.product._id))
+      );
+    })
     .map((item, index) => ({
       position: index + 1,
       product: item.product,
