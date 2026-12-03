@@ -141,3 +141,5 @@ El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o
 - El Top 3 usa las calificaciones de los últimos 12 meses, con peso por antigüedad y mínimo de cinco calificaciones.
 - La publicación mensual guarda una captura de los rankings y no altera las capturas anteriores.
 - Si una categoría no tiene calificaciones suficientes, no se genera una captura vacía.
+- Los logros se reinician por nivel: los fáciles cada mes, los intermedios cada 2 meses y los épicos/secretos cada 3 meses. El progreso y la recompensa se calculan por ciclo.
+- Después de canjear un cupón, el cliente puede adquirir otro igual si queda stock, esperando 12 horas desde el canje.

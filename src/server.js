@@ -6,7 +6,14 @@ import mongoose from 'mongoose';
 import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
 import { connectDB } from './config/db.js';
-import { Coupon, CouponPurchase, User, Visit } from './models/index.js';
+import {
+  Coupon,
+  CouponPurchase,
+  PointTransaction,
+  User,
+  UserAchievement,
+  Visit,
+} from './models/index.js';
 import authRoutes from './routes/auth.js';
 import clientRoutes from './routes/client.js';
 import publicRoutes from './routes/public.js';
@@ -106,6 +113,13 @@ async function start() {
 
   await seedAchievements().catch((error) => {
     console.error('No se pudieron preparar los logros:', error.message);
+  });
+
+  await Promise.all([
+    PointTransaction.syncIndexes(),
+    UserAchievement.syncIndexes(),
+  ]).catch((error) => {
+    console.error('No se pudieron sincronizar los índices de logros:', error.message);
   });
 
   // El índice único sparse de Google no admite varios documentos con

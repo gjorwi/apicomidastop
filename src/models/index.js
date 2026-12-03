@@ -109,6 +109,7 @@ const RatingSchema = new Schema(
     visit: { type: Schema.Types.ObjectId, ref: 'Visit', default: null, index: true },
     deviceId: { type: String, required: true, trim: true },
     period: { type: String, required: true, index: true },
+    scanAt: { type: Date, default: null, index: true },
     score: { type: Number, required: true, min: 1, max: 5 },
     revisionCount: { type: Number, default: 0, min: 0, max: 1 },
     comment: { type: String, default: '', maxlength: 500 },
@@ -184,6 +185,8 @@ const UserAchievementSchema = new Schema(
       required: true,
       index: true,
     },
+    cycleKey: { type: String, default: '', index: true },
+    cycleStart: { type: Date, default: null },
     progress: { type: Number, default: 0, min: 0 },
     unlockedAt: { type: Date, default: null },
     rewardGrantedAt: { type: Date, default: null },
@@ -191,7 +194,10 @@ const UserAchievementSchema = new Schema(
   { timestamps: true },
 );
 
-UserAchievementSchema.index({ user: 1, achievement: 1 }, { unique: true });
+UserAchievementSchema.index(
+  { user: 1, achievement: 1, cycleKey: 1 },
+  { unique: true },
+);
 
 const CouponSchema = new Schema(
   {
@@ -267,6 +273,7 @@ const PointTransactionSchema = new Schema(
     rating: { type: Schema.Types.ObjectId, ref: 'Rating', default: null },
     achievement: { type: Schema.Types.ObjectId, ref: 'Achievement', default: null },
     purchase: { type: Schema.Types.ObjectId, ref: 'CouponPurchase', default: null },
+    cycleKey: { type: String, default: null },
     type: {
       type: String,
       enum: [
@@ -290,15 +297,24 @@ const PointTransactionSchema = new Schema(
 PointTransactionSchema.index({ user: 1, createdAt: -1 });
 PointTransactionSchema.index(
   { rating: 1 },
-  { unique: true, partialFilterExpression: { rating: { $ne: null } } },
+  {
+    unique: true,
+    partialFilterExpression: { rating: { $type: 'objectId' } },
+  },
 );
 PointTransactionSchema.index(
-  { user: 1, achievement: 1 },
-  { unique: true, partialFilterExpression: { achievement: { $ne: null } } },
+  { user: 1, achievement: 1, cycleKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { achievement: { $type: 'objectId' } },
+  },
 );
 PointTransactionSchema.index(
   { purchase: 1, type: 1 },
-  { unique: true, partialFilterExpression: { purchase: { $ne: null } } },
+  {
+    unique: true,
+    partialFilterExpression: { purchase: { $type: 'objectId' } },
+  },
 );
 PointTransactionSchema.index(
   { user: 1, type: 1 },

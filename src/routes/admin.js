@@ -912,6 +912,69 @@ router.get(
 );
 
 router.get(
+  '/comments',
+  asyncHandler(async (_req, res) => {
+    const ratings = await Rating.find({
+      comment: { $exists: true, $nin: [null, ''] },
+    })
+      .sort({ createdAt: -1 })
+      .limit(300)
+      .select('product business user score comment createdAt')
+      .lean();
+
+    const productIds = [...new Set(ratings.map((rating) => String(rating.product)))];
+    const businessIds = [...new Set(ratings.map((rating) => String(rating.business)))];
+    const userIds = [
+      ...new Set(
+        ratings.map((rating) => rating.user).filter(Boolean).map(String),
+      ),
+    ];
+    const [products, businesses, users] = await Promise.all([
+      productIds.length
+        ? Product.find({ _id: { $in: productIds } }).select('name emoji').lean()
+        : [],
+      businessIds.length
+        ? Business.find({ _id: { $in: businessIds } })
+            .select('name slug')
+            .lean()
+        : [],
+      userIds.length
+        ? User.find({ _id: { $in: userIds } })
+            .select('name email')
+            .lean()
+        : [],
+    ]);
+    const productMap = new Map(
+      products.map((product) => [String(product._id), product]),
+    );
+    const businessMap = new Map(
+      businesses.map((business) => [String(business._id), business]),
+    );
+    const userMap = new Map(users.map((user) => [String(user._id), user]));
+
+    res.json({
+      comments: ratings.map((rating) => {
+        const product = productMap.get(String(rating.product));
+        const business = businessMap.get(String(rating.business));
+        const user = rating.user ? userMap.get(String(rating.user)) : null;
+        return {
+          id: String(rating._id),
+          productName: product?.name || 'Plato',
+          productEmoji: product?.emoji || '🍽️',
+          businessName: business?.name || 'Establecimiento',
+          businessSlug: business?.slug || '',
+          score: rating.score,
+          comment: rating.comment,
+          userName: user?.name || 'Cliente',
+          userEmail: user?.email || '',
+          createdAt: rating.createdAt,
+        };
+      }),
+    });
+  }),
+);
+
+router.get(
   '/users',
   asyncHandler(async (_req, res) => {
     const users = await User.find({}).sort({ createdAt: -1 }).lean();

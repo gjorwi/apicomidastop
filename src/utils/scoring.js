@@ -44,7 +44,7 @@ export function recencyWeight(date, now = new Date()) {
 }
 
 function ratingDate(rating) {
-  return new Date(rating.updatedAt || rating.createdAt);
+  return new Date(rating.scanAt || rating.updatedAt || rating.createdAt);
 }
 
 function latestRatingPerRater(ratings) {
@@ -72,8 +72,7 @@ export function computeProductMetrics(
   const now = new Date(asOf);
   const windowStart = new Date(now.getTime() - RATING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   // A re-rating in a later month replaces that rater's earlier score instead
-  // of counting as another independent opinion. Filter to the as-of date
-  // before de-duplicating so historical podium reconstruction remains stable.
+  // of counting as another independent opinion.
   const ratingsAtAsOf = ratings.filter((rating) => ratingDate(rating) <= now);
   const latestRatings = latestRatingPerRater(ratingsAtAsOf);
   const validRatings = latestRatings.filter(

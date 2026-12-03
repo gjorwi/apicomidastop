@@ -25,6 +25,24 @@ export const MAX_DAILY_RATING_POINTS =
   MAX_BUSINESSES_PER_DAY * POINTS_FIRST_BUSINESS_RATING;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const TIER_RESET_MONTHS = {
+  facil: 1,
+  intermedio: 2,
+  epico: 3,
+  secreto: 3,
+};
+
+function achievementCycle(tier, date = new Date()) {
+  const parts = caracasParts(date);
+  const months = TIER_RESET_MONTHS[tier] || 1;
+  const bucket = Math.floor(parts.month / months);
+  const start = new Date(Date.UTC(parts.year, bucket * months, 1, 4, 0, 0, 0));
+  return {
+    key: `${parts.year}-${String(bucket + 1).padStart(2, '0')}`,
+    start,
+    months,
+  };
+}
 
 function caracasDayKey(date) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -110,6 +128,7 @@ async function creditPoints({
   rating = null,
   achievement = null,
   purchase = null,
+  cycleKey = null,
   description = '',
 }) {
   if (!amount) return null;
@@ -123,6 +142,7 @@ async function creditPoints({
       rating,
       achievement,
       purchase,
+      cycleKey,
       description,
     });
   } catch (error) {
@@ -209,19 +229,48 @@ export async function seedAchievements() {
   );
 }
 
-async function buildAchievementStats(userId) {
+function ratingTime(rating) {
+  return new Date(rating.scanAt || rating.createdAt);
+}
+
+async function buildAchievementStats(userId, since = null) {
+  const dateFilter = since
+    ? {
+        $or: [
+          { scanAt: { $gte: since } },
+          { scanAt: null, createdAt: { $gte: since } },
+        ],
+      }
+    : {};
+  const ratingFilter = since
+    ? { user: userId, ...dateFilter }
+    : { user: userId };
+  const usedCouponFilter = since
+    ? {
+        user: userId,
+        status: 'used',
+        $or: [
+          { acceptedAt: { $gte: since } },
+          { acceptedAt: null, updatedAt: { $gte: since } },
+        ],
+      }
+    : { user: userId, status: 'used' };
+
   const [ratings, user, usedCoupon, categories, products, allRatings] =
     await Promise.all([
-      Rating.find({ user: userId })
-        .select('product business visit score createdAt')
-        .sort({ createdAt: 1 })
+      Rating.find(ratingFilter)
+        .select('product business visit score scanAt createdAt')
         .lean(),
       User.findById(userId).select('favorites').lean(),
-      CouponPurchase.exists({ user: userId, status: 'used' }),
+      CouponPurchase.exists(usedCouponFilter),
       Category.find({ isActive: true }).select('key name average').lean(),
       Product.find({}).select('categoryKey isActive').lean(),
-      Rating.find({}).select('product business user score createdAt').lean(),
+      Rating.find(dateFilter)
+        .select('product business user score scanAt createdAt')
+        .lean(),
     ]);
+
+  ratings.sort((a, b) => ratingTime(a) - ratingTime(b));
 
   const productMap = new Map(
     products.map((product) => [String(product._id), product]),
@@ -243,8 +292,8 @@ async function buildAchievementStats(userId) {
   let lowRating = false;
 
   for (const rating of ratings) {
-    const parts = caracasParts(rating.createdAt);
-    const day = caracasDayKey(rating.createdAt);
+    const parts = caracasParts(ratingTime(rating));
+    const day = caracasDayKey(ratingTime(rating));
     const businessId = String(rating.business);
     const productId = String(rating.product);
     const product = productMap.get(productId);
@@ -272,7 +321,7 @@ async function buildAchievementStats(userId) {
     if (weekend !== null) weekendKeys.add(weekend);
 
     if (!userFirstByBusiness.has(businessId)) {
-      userFirstByBusiness.set(businessId, new Date(rating.createdAt));
+      userFirstByBusiness.set(businessId, ratingTime(rating));
     }
   }
 
@@ -320,7 +369,7 @@ async function buildAchievementStats(userId) {
       if (firstRating.getTime() - createdAt > 90 * DAY_MS) continue;
       const earlyUsers = new Set(
         [...(ratingsByBusiness.get(businessId) || new Set())]
-          .filter((rating) => new Date(rating.createdAt) <= firstRating)
+          .filter((rating) => ratingTime(rating) <= firstRating)
           .map((rating) => String(rating.user)),
       );
       if (earlyUsers.size > 0 && earlyUsers.size <= 5) {
@@ -372,26 +421,45 @@ export async function evaluateAchievements(userId) {
     .lean();
   if (!achievements.length) return [];
 
-  const stats = await buildAchievementStats(userId);
   const now = new Date();
   const unlocked = [];
+  const statsByCycle = new Map();
 
   for (const achievement of achievements) {
+    const cycle = achievementCycle(achievement.tier, now);
+    const cacheKey = cycle.start.getTime();
+    if (!statsByCycle.has(cacheKey)) {
+      statsByCycle.set(
+        cacheKey,
+        await buildAchievementStats(userId, cycle.start),
+      );
+    }
+    const stats = statsByCycle.get(cacheKey);
     const count = stats[achievement.code] ?? 0;
     const progress = Math.min(count, achievement.requirementValue);
 
     const record = await UserAchievement.findOneAndUpdate(
-      { user: userId, achievement: achievement._id },
+      { user: userId, achievement: achievement._id, cycleKey: cycle.key },
       {
         $max: { progress },
-        $setOnInsert: { user: userId, achievement: achievement._id },
+        $setOnInsert: {
+          user: userId,
+          achievement: achievement._id,
+          cycleKey: cycle.key,
+          cycleStart: cycle.start,
+        },
       },
       { upsert: true, new: true },
     );
 
     if (!record.unlockedAt && count >= achievement.requirementValue) {
       const claimed = await UserAchievement.findOneAndUpdate(
-        { user: userId, achievement: achievement._id, unlockedAt: null },
+        {
+          user: userId,
+          achievement: achievement._id,
+          cycleKey: cycle.key,
+          unlockedAt: null,
+        },
         { $set: { progress, unlockedAt: now, rewardGrantedAt: now } },
         { new: true },
       );
@@ -403,6 +471,7 @@ export async function evaluateAchievements(userId) {
             amount: achievement.rewardPoints,
             type: 'achievement',
             achievement: achievement._id,
+            cycleKey: cycle.key,
             description: `Logro: ${achievement.title}`,
           });
         }
@@ -412,6 +481,8 @@ export async function evaluateAchievements(userId) {
           title: achievement.title,
           icon: achievement.icon,
           rewardPoints: achievement.rewardPoints,
+          cycleKey: cycle.key,
+          resetMonths: cycle.months,
         });
       }
     }
@@ -452,11 +523,17 @@ export async function getAchievementsForUser(userId) {
     UserAchievement.find({ user: userId }).lean(),
   ]);
   const unlockedMap = new Map(
-    userAchievements.map((item) => [String(item.achievement), item]),
+    userAchievements.map((item) => [
+      `${String(item.achievement)}:${item.cycleKey || ''}`,
+      item,
+    ]),
   );
 
   return achievements.map((achievement) => {
-    const record = unlockedMap.get(String(achievement._id));
+    const cycle = achievementCycle(achievement.tier);
+    const record = unlockedMap.get(
+      `${String(achievement._id)}:${cycle.key}`,
+    );
     const unlocked = Boolean(record?.unlockedAt);
     const masked = achievement.hidden && !unlocked;
     return {
@@ -474,6 +551,9 @@ export async function getAchievementsForUser(userId) {
       rewardPoints: achievement.rewardPoints,
       progress: masked ? 0 : record?.progress || 0,
       unlockedAt: record?.unlockedAt || null,
+      cycleKey: cycle.key,
+      cycleStart: cycle.start,
+      resetMonths: cycle.months,
     };
   });
 }

@@ -20,7 +20,46 @@ import { getPlatformSettings } from '../utils/settings.js';
 
 const router = Router();
 
+const COUPON_REACQUIRE_MS = 12 * 60 * 60 * 1000;
+
 router.use(requireAuth, requireRole('client'));
+
+function couponRedemptionTime(purchase) {
+  return purchase.acceptedAt || purchase.updatedAt || purchase.acquiredAt;
+}
+
+function couponAvailability(purchases, perUserLimit, now = new Date()) {
+  const active = purchases.find(
+    (purchase) =>
+      purchase.status === 'acquired' || purchase.status === 'activated',
+  );
+  const used = purchases
+    .filter((purchase) => purchase.status === 'used')
+    .sort(
+      (a, b) =>
+        new Date(couponRedemptionTime(b)).getTime() -
+        new Date(couponRedemptionTime(a)).getTime(),
+    );
+  const lastUsed = used[0] || null;
+  const cooldownUntil = lastUsed
+    ? new Date(couponRedemptionTime(lastUsed).getTime() + COUPON_REACQUIRE_MS)
+    : null;
+  const inCooldown = Boolean(cooldownUntil && cooldownUntil > now);
+  const blockingCount = purchases.filter((purchase) =>
+    ['acquired', 'activated', 'used'].includes(purchase.status),
+  ).length;
+
+  return {
+    active: Boolean(active),
+    inCooldown,
+    cooldownUntil,
+    blockingCount,
+    canAcquire:
+      !active &&
+      !inCooldown &&
+      (blockingCount < perUserLimit || Boolean(lastUsed)),
+  };
+}
 
 // Cierra la votación pendiente sin borrar la visita: la visita sigue activa
 // para evitar que se pueda volver a escanear el mismo local durante 24 h.
@@ -157,13 +196,14 @@ router.get(
     const [coupons, purchases] = await Promise.all([
       Coupon.find(filter).sort({ createdAt: -1 }).lean(),
       CouponPurchase.find({ user: req.user._id })
-        .select('coupon')
+        .select('coupon status acquiredAt activatedAt acceptedAt updatedAt')
         .lean(),
     ]);
-    const purchaseCount = new Map();
+    const purchasesByCoupon = new Map();
     for (const purchase of purchases) {
       const key = String(purchase.coupon);
-      purchaseCount.set(key, (purchaseCount.get(key) || 0) + 1);
+      if (!purchasesByCoupon.has(key)) purchasesByCoupon.set(key, []);
+      purchasesByCoupon.get(key).push(purchase);
     }
 
     const items = coupons
@@ -178,7 +218,7 @@ router.get(
         ) {
           return null;
         }
-        const purchasedByUser = purchaseCount.get(String(coupon._id)) || 0;
+        const couponPurchases = purchasesByCoupon.get(String(coupon._id)) || [];
         const finalPointsCost = couponFinalCost(coupon);
         if (
           Number.isFinite(maxPointsValue) &&
@@ -187,12 +227,21 @@ router.get(
         ) {
           return null;
         }
+        const availability = couponAvailability(
+          couponPurchases,
+          coupon.perUserLimit,
+          now,
+        );
         return serializeCoupon(coupon, businessItem, {
-          purchasedByUser,
+          purchasedByUser: availability.blockingCount,
           finalPointsCost,
           canAcquire:
-            purchasedByUser < coupon.perUserLimit &&
+            availability.canAcquire &&
+            coupon.stock > 0 &&
             (req.user.points || 0) >= finalPointsCost,
+          reacquireAvailableAt: availability.inCooldown
+            ? availability.cooldownUntil
+            : null,
         });
       })
       .filter(Boolean);
@@ -235,11 +284,31 @@ router.post(
 
     const finalPointsCost = couponFinalCost(coupon);
 
-    const purchased = await CouponPurchase.countDocuments({
+    const purchases = await CouponPurchase.find({
       coupon: coupon._id,
       user: req.user._id,
-    });
-    if (purchased >= coupon.perUserLimit) {
+    })
+      .select('status acquiredAt activatedAt acceptedAt updatedAt')
+      .lean();
+    const availability = couponAvailability(
+      purchases,
+      coupon.perUserLimit,
+      now,
+    );
+    if (availability.active) {
+      return res.status(409).json({
+        message:
+          'Ya tienes este cupón activo. Canjéalo o espera a que venza antes de adquirir otro.',
+      });
+    }
+    if (availability.inCooldown) {
+      return res.status(409).json({
+        message:
+          'Podrás adquirir otro cupón igual 12 horas después del último canje.',
+        availableAt: availability.cooldownUntil,
+      });
+    }
+    if (!availability.canAcquire) {
       return res.status(409).json({
         message: 'Ya alcanzaste el límite de este cupón para tu cuenta.',
       });
