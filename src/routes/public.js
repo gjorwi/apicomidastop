@@ -42,6 +42,11 @@ import {
   serializeRequest,
   serializeVisit,
 } from '../utils/serializers.js';
+import {
+  buildRecognitionImage,
+  getBusinessRecognitions,
+  getRecognitionVerification,
+} from '../utils/recognitions.js';
 
 const router = Router();
 
@@ -472,6 +477,9 @@ router.get(
       ) + 1;
     const categoryLabel =
       categoryMap.get(business.categoryKey)?.name || business.categoryKey;
+    const recognitions = await getBusinessRecognitions(business, {
+      categories,
+    });
 
     return res.json({
       business: {
@@ -483,6 +491,7 @@ router.get(
         ),
         categoryPosition: categoryPosition || null,
         categoryLabel,
+        recognitions,
       },
       products: products.map((product) =>
         serializeProduct(
@@ -1337,6 +1346,41 @@ router.post(
     });
 
     return res.status(201).json({ request: serializeRequest(request) });
+  }),
+);
+
+router.get(
+  '/recognitions/:slug/:period/:categoryKey/image',
+  asyncHandler(async (req, res) => {
+    const verification = await getRecognitionVerification(req.params);
+    if (!verification) {
+      return res
+        .status(404)
+        .json({ message: 'Reconocimiento no encontrado o no verificado.' });
+    }
+
+    const image = await buildRecognitionImage(verification);
+    res.set('Content-Type', 'image/png');
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.set(
+      'Content-Disposition',
+      `inline; filename="premio-${verification.business.id}-${verification.recognition.period}-${verification.recognition.categoryKey}.png"`,
+    );
+    return res.send(image);
+  }),
+);
+
+router.get(
+  '/recognitions/:slug/:period/:categoryKey',
+  asyncHandler(async (req, res) => {
+    const verification = await getRecognitionVerification(req.params);
+    if (!verification) {
+      return res.status(404).json({
+        verified: false,
+        message: 'Reconocimiento no encontrado o no verificado.',
+      });
+    }
+    return res.json(verification);
   }),
 );
 

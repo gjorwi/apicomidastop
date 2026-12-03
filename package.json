@@ -7,6 +7,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "bootstrap": "node src/bootstrap.js",
+    "reset:loyalty": "node src/scripts/reset-loyalty.js",
     "migrate:images": "node src/scripts/migrate-images-to-r2.js"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.5",
     "morgan": "^1.10.0",
+    "qrcode": "^1.5.4",
     "sharp": "^0.35.6"
   }
 }

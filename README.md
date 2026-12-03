@@ -15,6 +15,7 @@ Completa en `.env`:
 - `MONGODB_DB`: nombre de la base de datos.
 - `JWT_SECRET`: clave larga y privada.
 - `CLIENT_ORIGIN`, `BUSINESS_ORIGIN`, `ADMIN_ORIGIN`: orígenes permitidos.
+- `PUBLIC_CLIENT_URL` (opcional): URL pública usada por el QR y el enlace de verificación de premios. Si no se indica, se usa el primer valor de `CLIENT_ORIGIN`.
 - `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: cuenta administradora inicial.
 - `MONGODB_DNS_SERVERS` (opcional): servidores DNS para reintentar la resolución SRV de Atlas si el sistema falla.
 - `TRUST_PROXY` (opcional): cantidad de proxies delante de la API. Por defecto `1`.
@@ -82,6 +83,8 @@ El endpoint `GET /api/health` informa el estado del servicio y de la conexión c
 - `GET /products`
 - `GET /products/:id`
 - `GET /rankings/:categoryKey`
+- `GET /recognitions/:slug/:period/:categoryKey`
+- `GET /recognitions/:slug/:period/:categoryKey/image`
 - `POST /ratings`
 - `GET /ratings/:productId`
 - `POST /business-requests`
@@ -141,5 +144,16 @@ El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o
 - El Top 3 usa las calificaciones de los últimos 12 meses, con peso por antigüedad y mínimo de cinco calificaciones.
 - La publicación mensual guarda una captura de los rankings y no altera las capturas anteriores.
 - Si una categoría no tiene calificaciones suficientes, no se genera una captura vacía.
-- Los logros se reinician por nivel: los fáciles cada mes, los intermedios cada 2 meses y los épicos/secretos cada 3 meses. El progreso y la recompensa se calculan por ciclo.
+- Los logros se reinician por nivel: los fáciles cada mes, los intermedios cada 2 meses y los épicos/secretos cada 3 meses. El progreso y la recompensa se calculan por ciclo, y un mismo logro solo se otorga una vez dentro de cada ciclo.
 - Después de canjear un cupón, el cliente puede adquirir otro igual si queda stock, esperando 12 horas desde el canje.
+
+## Reset de fidelización
+
+Para reiniciar puntos, logros, cupones, votos, visitas y rankings:
+
+```powershell
+npm run reset:loyalty
+npm run reset:loyalty -- --confirm
+```
+
+El primer comando simula el reset y muestra cuántos registros se borrarían. El segundo ejecuta el reset. Conserva cuentas, negocios, platos, categorías y favoritos; restaura el stock de los cupones comprados. Si quieres conservar las capturas de rankings y los distintivos, usa `--keep-rankings`.

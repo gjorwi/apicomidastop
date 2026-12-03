@@ -44,6 +44,14 @@ function achievementCycle(tier, date = new Date()) {
   };
 }
 
+function isWithinAchievementCycle(value, cycle) {
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time)) return false;
+  const end = new Date(cycle.start);
+  end.setUTCMonth(end.getUTCMonth() + cycle.months);
+  return time >= cycle.start.getTime() && time < end.getTime();
+}
+
 function caracasDayKey(date) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Caracas',
@@ -425,6 +433,21 @@ export async function evaluateAchievements(userId) {
   const unlocked = [];
   const statsByCycle = new Map();
 
+  // Los registros antiguos pueden no tener cycleKey. Se cargan una sola vez
+  // para reconocerlos y no volver a otorgar el mismo logro dentro del ciclo.
+  const records = await UserAchievement.find({
+    user: userId,
+    achievement: { $in: achievements.map((achievement) => achievement._id) },
+  }).lean();
+  const recordsByAchievement = new Map();
+  for (const record of records) {
+    const key = String(record.achievement);
+    if (!recordsByAchievement.has(key)) {
+      recordsByAchievement.set(key, []);
+    }
+    recordsByAchievement.get(key).push(record);
+  }
+
   for (const achievement of achievements) {
     const cycle = achievementCycle(achievement.tier, now);
     const cacheKey = cycle.start.getTime();
@@ -437,6 +460,41 @@ export async function evaluateAchievements(userId) {
     const stats = statsByCycle.get(cacheKey);
     const count = stats[achievement.code] ?? 0;
     const progress = Math.min(count, achievement.requirementValue);
+
+    const cycleRecords =
+      recordsByAchievement.get(String(achievement._id)) || [];
+    const currentRecord = cycleRecords.find(
+      (record) => record.cycleKey === cycle.key,
+    );
+    const unlockedInCycle = cycleRecords.find(
+      (record) =>
+        record.unlockedAt &&
+        isWithinAchievementCycle(record.unlockedAt, cycle),
+    );
+
+    if (unlockedInCycle) {
+      if (currentRecord && !currentRecord.unlockedAt) {
+        // Si ya existe el registro del ciclo pero quedó bloqueado, se
+        // sincroniza con el desbloqueo legado sin volver a dar puntos.
+        await UserAchievement.updateOne(
+          { _id: currentRecord._id },
+          {
+            $set: {
+              progress: Math.max(currentRecord.progress || 0, progress),
+              unlockedAt: unlockedInCycle.unlockedAt,
+              rewardGrantedAt:
+                unlockedInCycle.rewardGrantedAt || unlockedInCycle.unlockedAt,
+            },
+          },
+        );
+      } else if (!currentRecord) {
+        await UserAchievement.updateOne(
+          { _id: unlockedInCycle._id },
+          { $set: { cycleKey: cycle.key, cycleStart: cycle.start } },
+        ).catch(() => {});
+      }
+      continue;
+    }
 
     const record = await UserAchievement.findOneAndUpdate(
       { user: userId, achievement: achievement._id, cycleKey: cycle.key },
