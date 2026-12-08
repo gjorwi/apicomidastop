@@ -131,6 +131,8 @@ Requieren token de administrador.
 
 El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o, si se envía vacía, genera una automática y la devuelve una sola vez.
 
+`GET /admin/businesses` incluye los datos del propietario, las fechas de registro y la solicitud aprobada asociada a cada negocio.
+
 ## Reglas de calificación
 
 - Antes de votar, el cliente debe escanear el QR del local con la ubicación activada.

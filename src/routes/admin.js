@@ -63,6 +63,14 @@ function slugify(value) {
     .replace(/^-+|-+$/g, '');
 }
 
+function matchKey(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 async function uniqueSlug(name) {
   const base = slugify(name) || `negocio-${Date.now()}`;
   let slug = base;
@@ -319,13 +327,60 @@ router.get(
   '/businesses',
   asyncHandler(async (req, res) => {
     const filter = req.query.status ? { status: req.query.status } : {};
-    const [businesses, categories, products, ratings] = await Promise.all([
-      Business.find(filter).sort({ createdAt: -1 }).lean(),
-      Category.find({}).lean(),
-      Product.find({}).lean(),
-      Rating.find({}).lean(),
-    ]);
+    const [businesses, categories, products, ratings, approvedRequests] =
+      await Promise.all([
+        Business.find(filter).sort({ createdAt: -1 }).lean(),
+        Category.find({}).lean(),
+        Product.find({}).lean(),
+        Rating.find({}).lean(),
+        BusinessRequest.find({ status: 'approved' })
+          .select(
+            'businessName ownerName email phone whatsapp categoryKey categoryOther zone municipality parish sector address location hasDelivery description hours terms notes createdAt reviewedAt reviewedBy',
+          )
+          .sort({ createdAt: -1 })
+          .lean(),
+      ]);
     const categoryMap = new Map(categories.map((item) => [item.key, item]));
+
+    const ownerIds = [
+      ...new Set(
+        businesses
+          .map((business) => business.owner)
+          .filter(Boolean)
+          .map((owner) => String(owner)),
+      ),
+    ];
+    const owners = ownerIds.length
+      ? await User.find({ _id: { $in: ownerIds } })
+          .select('name email status lastLoginAt createdAt')
+          .lean()
+      : [];
+    const ownerMap = new Map(
+      owners.map((owner) => [String(owner._id), owner]),
+    );
+    const reviewerIds = [
+      ...new Set(
+        approvedRequests
+          .map((request) => request.reviewedBy)
+          .filter(Boolean)
+          .map((reviewer) => String(reviewer)),
+      ),
+    ];
+    const reviewers = reviewerIds.length
+      ? await User.find({ _id: { $in: reviewerIds } })
+          .select('name email')
+          .lean()
+      : [];
+    const reviewerMap = new Map(
+      reviewers.map((reviewer) => [String(reviewer._id), reviewer]),
+    );
+    const requestMap = new Map();
+    for (const request of approvedRequests) {
+      const key = `${matchKey(request.email)}|${matchKey(
+        request.businessName,
+      )}`;
+      if (!requestMap.has(key)) requestMap.set(key, request);
+    }
 
     const items = businesses.map((business) => {
       const metrics = computeBusinessMetrics({
@@ -338,11 +393,68 @@ router.get(
         ),
         categories,
       });
-      return serializeBusiness(
-        business,
-        metrics,
-        categoryMap.get(business.categoryKey),
-      );
+      const owner = business.owner
+        ? ownerMap.get(String(business.owner)) || null
+        : null;
+      const request = owner
+        ? requestMap.get(
+            `${matchKey(owner.email)}|${matchKey(business.name)}`,
+          ) || null
+        : null;
+      const requestData = request
+        ? {
+            id: String(request._id),
+            ownerName: request.ownerName || '',
+            email: request.email || '',
+            phone: request.phone || '',
+            whatsapp: request.whatsapp || '',
+            categoryKey: request.categoryKey || '',
+            categoryOther: request.categoryOther || '',
+            zone: request.zone || '',
+            municipality: request.municipality || '',
+            parish: request.parish || '',
+            sector: request.sector || '',
+            address: request.address || '',
+            location: request.location || null,
+            hasDelivery: Boolean(request.hasDelivery),
+            description: request.description || '',
+            hours: request.hours || '',
+            termsAcceptedAt: request.terms?.acceptedAt || null,
+            termsVersion: request.terms?.version || '',
+            notes: request.notes || '',
+            createdAt: request.createdAt || null,
+            reviewedAt: request.reviewedAt || null,
+            reviewedByName: request.reviewedBy
+              ? reviewerMap.get(String(request.reviewedBy))?.name || ''
+              : '',
+          }
+        : null;
+
+      return {
+        ...serializeBusiness(
+          business,
+          metrics,
+          categoryMap.get(business.categoryKey),
+        ),
+        owner: owner
+          ? {
+              id: String(owner._id),
+              name: owner.name || '',
+              email: owner.email || '',
+              status: owner.status || '',
+              lastLoginAt: owner.lastLoginAt || null,
+              createdAt: owner.createdAt || null,
+            }
+          : null,
+        registration: {
+          createdAt: business.createdAt || null,
+          updatedAt: business.updatedAt || null,
+          requestCreatedAt: requestData?.createdAt || null,
+          termsAcceptedAt: requestData?.termsAcceptedAt || null,
+          reviewedAt: requestData?.reviewedAt || null,
+        },
+        request: requestData,
+      };
     });
 
     res.json({ businesses: items });
