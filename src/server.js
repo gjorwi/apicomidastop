@@ -13,6 +13,7 @@ import {
   User,
   UserAchievement,
   Visit,
+  VisitCode,
 } from './models/index.js';
 import authRoutes from './routes/auth.js';
 import clientRoutes from './routes/client.js';
@@ -118,8 +119,9 @@ async function start() {
   await Promise.all([
     PointTransaction.syncIndexes(),
     UserAchievement.syncIndexes(),
+    VisitCode.syncIndexes(),
   ]).catch((error) => {
-    console.error('No se pudieron sincronizar los índices de logros:', error.message);
+    console.error('No se pudieron sincronizar los índices:', error.message);
   });
 
   // El índice único sparse de Google no admite varios documentos con

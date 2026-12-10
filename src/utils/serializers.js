@@ -72,6 +72,8 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
     },
     isOpen: business.isOpen,
     isVerified: business.isVerified,
+    validationMode:
+      business.validationMode === 'delivery_code' ? 'delivery_code' : 'gps',
     status: business.status,
     premiumPlan: business.premiumPlan,
     premiumUntil: business.premiumUntil,
@@ -132,6 +134,9 @@ export function serializeProduct(
     prices,
     description: product.description,
     emoji: product.emoji,
+    subcategories: Array.isArray(product.subcategories)
+      ? product.subcategories
+      : [],
     imageUrl: product.imageUrl || '',
     cardImageUrl: product.cardImageUrl || '',
     // El base64 legado se mantiene mientras la imagen no se haya migrado.
@@ -171,6 +176,8 @@ export function serializeVisit(visit) {
     votesUsed,
     maxVotes,
     votesRemaining: closed ? 0 : Math.max(0, maxVotes - votesUsed),
+    validationMethod:
+      visit.validationMethod === 'delivery_code' ? 'delivery_code' : 'gps',
     closedAt: visit.closedAt || null,
     expiresAt: visit.expiresAt,
     createdAt: visit.createdAt,

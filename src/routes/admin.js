@@ -488,6 +488,14 @@ router.patch(
     ) {
       return res.status(400).json({ message: 'Fecha de premium no válida.' });
     }
+    if (
+      req.body.validationMode !== undefined &&
+      !['gps', 'delivery_code'].includes(req.body.validationMode)
+    ) {
+      return res.status(400).json({
+        message: 'Modo de validación de votos no válido.',
+      });
+    }
     if (req.body.featuredAd !== undefined) {
       const featuredAd = req.body.featuredAd || {};
       if (
@@ -513,6 +521,7 @@ router.patch(
       'premiumPlan',
       'premiumUntil',
       'recognition',
+      'validationMode',
     ];
     for (const key of allowed) {
       if (req.body[key] !== undefined) business[key] = req.body[key];

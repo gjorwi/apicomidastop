@@ -51,6 +51,12 @@ const BusinessSchema = new Schema(
       lat: { type: Number, default: null },
       lng: { type: Number, default: null },
     },
+    validationMode: {
+      type: String,
+      enum: ['gps', 'delivery_code'],
+      default: 'gps',
+      index: true,
+    },
     isOpen: { type: Boolean, default: false },
     isVerified: { type: Boolean, default: false },
     status: {
@@ -91,6 +97,7 @@ const ProductSchema = new Schema(
       large: { type: Number, default: null, min: 0 },
     },
     emoji: { type: String, default: '🍽️' },
+    subcategories: { type: [String], default: [] },
     image: { type: String, default: '' },
     imageUrl: { type: String, default: '' },
     cardImageUrl: { type: String, default: '' },
@@ -125,7 +132,7 @@ RatingSchema.index(
 
 RatingSchema.index(
   { product: 1, user: 1, period: 1 },
-  { unique: true, partialFilterExpression: { user: { $ne: null } } },
+  { unique: true, partialFilterExpression: { user: { $type: 'objectId' } } },
 );
 RatingSchema.index({ business: 1, user: 1, period: 1 });
 
@@ -333,6 +340,16 @@ const VisitSchema = new Schema(
     lat: { type: Number, default: null },
     lng: { type: Number, default: null },
     distanceMeters: { type: Number, default: null, min: 0 },
+    validationMethod: {
+      type: String,
+      enum: ['gps', 'delivery_code'],
+      default: 'gps',
+    },
+    visitCode: {
+      type: Schema.Types.ObjectId,
+      ref: 'VisitCode',
+      default: null,
+    },
     status: {
       type: String,
       enum: ['active', 'used', 'expired'],
@@ -358,9 +375,44 @@ VisitSchema.index(
   { business: 1, user: 1 },
   {
     unique: true,
-    partialFilterExpression: { status: 'active', user: { $ne: null } },
+    partialFilterExpression: { status: 'active', user: { $type: 'objectId' } },
   },
 );
+
+const VisitCodeSchema = new Schema(
+  {
+    business: {
+      type: Schema.Types.ObjectId,
+      ref: 'Business',
+      required: true,
+      index: true,
+    },
+    code: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+      uppercase: true,
+    },
+    status: {
+      type: String,
+      enum: ['active', 'used', 'expired', 'revoked'],
+      default: 'active',
+      index: true,
+    },
+    uses: { type: Number, default: 0, min: 0 },
+    maxUses: { type: Number, default: 1, min: 1, max: 100 },
+    expiresAt: { type: Date, required: true, index: true },
+    note: { type: String, default: '', trim: true, maxlength: 160 },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    usedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    usedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+
+VisitCodeSchema.index({ business: 1, status: 1, expiresAt: 1 });
+VisitCodeSchema.index({ business: 1, createdAt: -1 });
 
 const UserSchema = new Schema(
   {
@@ -503,6 +555,8 @@ export const CouponPurchase =
 export const PointTransaction =
   models.PointTransaction || model('PointTransaction', PointTransactionSchema);
 export const Visit = models.Visit || model('Visit', VisitSchema);
+export const VisitCode =
+  models.VisitCode || model('VisitCode', VisitCodeSchema);
 export const User = models.User || model('User', UserSchema);
 export const BusinessRequest =
   models.BusinessRequest || model('BusinessRequest', BusinessRequestSchema);

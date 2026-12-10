@@ -101,6 +101,9 @@ Requieren token de negocio aprobado.
 - `GET /business/me`
 - `PUT /business/me`
 - `PATCH /business/me/status`
+- `GET /business/me/visit-codes`
+- `POST /business/me/visit-codes`
+- `PATCH /business/me/visit-codes/:id`
 - `GET /business/me/products`
 - `POST /business/me/products`
 - `PUT /business/me/products/:id`
@@ -133,10 +136,14 @@ El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o
 
 `GET /admin/businesses` incluye los datos del propietario, las fechas de registro y la solicitud aprobada asociada a cada negocio.
 
+`PATCH /admin/businesses/:id` permite cambiar `validationMode` entre `gps` (ubicación en el local) y `delivery_code` (código de entrega para negocios sin local físico).
+
 ## Reglas de calificación
 
-- Antes de votar, el cliente debe escanear el QR del local con la ubicación activada.
-- El escaneo se valida contra la ubicación del negocio y solo se habilita si el cliente está dentro del radio configurado (15 metros por defecto, configurable desde `/admin/settings`).
+- Antes de votar, el cliente debe validar su visita con GPS o con un código de entrega, según el modo configurado por el administrador para cada negocio.
+- En el modo GPS, el cliente escanea el QR del local con la ubicación activada. El escaneo se valida contra la ubicación del negocio y solo se habilita si está dentro del radio configurado (15 metros por defecto, configurable desde `/admin/settings`).
+- En el modo `delivery_code`, el negocio genera un código de entrega desde su panel y lo comparte por WhatsApp con el cliente. El cliente lo valida desde la pantalla de escaneo sin necesidad de GPS. El código tiene vencimiento y límite de usos.
+- Los votos de ambos modos cuentan igual para la puntuación y el ranking. La visita conserva las mismas reglas de 2 votos por 24 horas y un dispositivo/cuenta por negocio.
 - Cada escaneo válido registra una visita con 2 votos disponibles y vence a las 24 horas.
 - Solo el primer voto de cada escaneo acredita puntos; el segundo voto cuenta para el ranking pero no vuelve a sumar puntos.
 - Al usar los 2 votos o al vencer el plazo, la visita queda como histórica (`used` o `expired`).
@@ -151,7 +158,7 @@ El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o
 
 ## Reset de fidelización
 
-Para reiniciar puntos, logros, cupones, votos, visitas y rankings:
+Para reiniciar puntos, logros, cupones, votos, visitas, códigos de entrega y rankings:
 
 ```powershell
 npm run reset:loyalty

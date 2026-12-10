@@ -13,6 +13,7 @@ import {
   RankingSnapshot,
   User,
   Visit,
+  VisitCode,
 } from '../models/index.js';
 import {
   optionalAuth,
@@ -47,6 +48,7 @@ import {
   getBusinessRecognitions,
   getRecognitionVerification,
 } from '../utils/recognitions.js';
+import { normalizeVisitCode } from '../utils/visit-codes.js';
 
 const router = Router();
 
@@ -511,15 +513,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const deviceId = String(req.body?.deviceId || '').trim();
     const location = req.body?.location;
+    const code = normalizeVisitCode(req.body?.code || req.body?.codigo);
 
     if (!deviceId) {
       return res.status(400).json({
         message: 'No pudimos identificar este dispositivo. Recarga la página e intenta de nuevo.',
-      });
-    }
-    if (!isValidCoordinates(location)) {
-      return res.status(400).json({
-        message: 'Activa la ubicación del dispositivo para validar que estás en el local.',
       });
     }
 
@@ -533,26 +531,86 @@ router.post(
     if (!business) {
       return res.status(404).json({ message: 'Establecimiento no encontrado.' });
     }
-    if (!isValidCoordinates(business.location)) {
-      return res.status(409).json({
-        message:
-          'Este establecimiento todavía no tiene una ubicación validada para habilitar las votaciones.',
-      });
-    }
 
+    const validationMode =
+      business.validationMode === 'delivery_code' ? 'delivery_code' : 'gps';
+    const now = new Date();
     const scanRadiusMeters = settings.scanRadiusMeters;
-    const distance = distanceInMeters(location, business.location);
-    if (distance === null || distance > scanRadiusMeters) {
-      return res.status(403).json({
-        message: `No pudimos confirmar tu visita: debes estar a menos de ${scanRadiusMeters} m del local.`,
-        distanceMeters: distance === null ? null : Math.round(distance),
-        radiusMeters: scanRadiusMeters,
+    let distance = null;
+    let visitCode = null;
+
+    if (validationMode === 'delivery_code') {
+      if (req.user?.role !== 'client') {
+        return res.status(401).json({
+          message: 'Inicia sesión para validar el código de entrega.',
+        });
+      }
+      if (!code) {
+        return res.status(400).json({
+          message: 'Ingresa el código de entrega que te envió el negocio.',
+        });
+      }
+
+      visitCode = await VisitCode.findOne({
+        business: business._id,
+        code,
       });
+      if (!visitCode) {
+        return res.status(409).json({
+          message:
+            'El código de entrega no es válido. Verifícalo e intenta de nuevo.',
+        });
+      }
+      if (visitCode.status !== 'active') {
+        return res.status(409).json({
+          message:
+            'Este código ya fue usado, venció o fue revocado. Pide uno nuevo al negocio.',
+        });
+      }
+      if (visitCode.expiresAt <= now) {
+        await VisitCode.updateOne(
+          { _id: visitCode._id },
+          { $set: { status: 'expired' } },
+        );
+        return res.status(409).json({
+          message: 'Este código de entrega venció. Pide uno nuevo al negocio.',
+        });
+      }
+      if ((visitCode.uses || 0) >= visitCode.maxUses) {
+        await VisitCode.updateOne(
+          { _id: visitCode._id },
+          { $set: { status: 'used' } },
+        );
+        return res.status(409).json({
+          message: 'Este código de entrega ya alcanzó su límite de usos.',
+        });
+      }
+    } else {
+      if (!isValidCoordinates(location)) {
+        return res.status(400).json({
+          message:
+            'Activa la ubicación del dispositivo para validar que estás en el local.',
+        });
+      }
+      if (!isValidCoordinates(business.location)) {
+        return res.status(409).json({
+          message:
+            'Este establecimiento todavía no tiene una ubicación validada para habilitar las votaciones.',
+        });
+      }
+
+      distance = distanceInMeters(location, business.location);
+      if (distance === null || distance > scanRadiusMeters) {
+        return res.status(403).json({
+          message: `No pudimos confirmar tu visita: debes estar a menos de ${scanRadiusMeters} m del local.`,
+          distanceMeters: distance === null ? null : Math.round(distance),
+          radiusMeters: scanRadiusMeters,
+        });
+      }
     }
 
     await expireStaleVisits(business._id, deviceId);
 
-    const now = new Date();
     const activeFilter = {
       business: business._id,
       status: 'active',
@@ -573,16 +631,50 @@ router.post(
         (existingVisit.maxVotes ?? VISIT_MAX_VOTES) -
           (existingVisit.votesUsed ?? 0),
       );
+      const nextValidationMessage =
+        validationMode === 'delivery_code'
+          ? 'Podrás validar un nuevo código de entrega cuando venza la visita de 24 horas.'
+          : 'Podrás volver a escanear cuando venza la visita de 24 horas.';
       return res.status(409).json({
         code: 'ACTIVE_VISIT',
         message: existingVisit.closedAt
-          ? 'Finalizaste la votación de este local. Podrás volver a escanear cuando venza la visita de 24 horas.'
+          ? `Finalizaste la votación de este local. ${nextValidationMessage}`
           : votesRemaining > 0
             ? `Ya tienes una visita activa en este local y te quedan ${votesRemaining} votos. Usa el botón de votación pendiente para puntuar.`
-            : 'Ya usaste los votos de tu visita a este local. Podrás volver a escanear cuando venza la visita de 24 horas.',
+            : `Ya usaste los votos de tu visita a este local. ${nextValidationMessage}`,
         visit: serializeVisit(existingVisit),
         votesRemaining: existingVisit.closedAt ? 0 : votesRemaining,
       });
+    }
+
+    if (validationMode === 'delivery_code') {
+      const consumed = await VisitCode.findOneAndUpdate(
+        {
+          _id: visitCode._id,
+          business: business._id,
+          status: 'active',
+          uses: { $lt: visitCode.maxUses },
+          expiresAt: { $gt: now },
+        },
+        {
+          $inc: { uses: 1 },
+          $set: { usedBy: req.user._id, usedAt: now },
+        },
+        { new: true },
+      );
+      if (!consumed) {
+        return res.status(409).json({
+          message:
+            'Este código de entrega ya fue usado o venció. Pide uno nuevo al negocio.',
+        });
+      }
+      visitCode = consumed;
+      if ((consumed.uses || 0) >= consumed.maxUses) {
+        await VisitCode.updateOne(
+          { _id: consumed._id },
+          { $set: { status: 'used' } },
+        );
+      }
     }
 
     let visit;
@@ -591,15 +683,29 @@ router.post(
         business: business._id,
         user: req.user?._id || null,
         deviceId,
-        lat: location.lat,
-        lng: location.lng,
-        distanceMeters: Math.round(distance),
+        lat: validationMode === 'gps' ? location.lat : null,
+        lng: validationMode === 'gps' ? location.lng : null,
+        distanceMeters:
+          validationMode === 'gps' && distance !== null
+            ? Math.round(distance)
+            : null,
+        validationMethod: validationMode,
+        visitCode: visitCode?._id || null,
         status: 'active',
         votesUsed: 0,
         maxVotes: VISIT_MAX_VOTES,
         expiresAt: new Date(now.getTime() + VISIT_TTL_MS),
       });
     } catch (error) {
+      if (validationMode === 'delivery_code' && visitCode) {
+        await VisitCode.updateOne(
+          { _id: visitCode._id },
+          {
+            $inc: { uses: -1 },
+            $set: { status: 'active', usedBy: null, usedAt: null },
+          },
+        );
+      }
       if (error?.code !== 11000) throw error;
       return res.status(409).json({
         code: 'ACTIVE_VISIT',
@@ -610,8 +716,12 @@ router.post(
 
     return res.status(201).json({
       verified: true,
-      distanceMeters: Math.round(distance),
-      radiusMeters: scanRadiusMeters,
+      validationMethod: validationMode,
+      distanceMeters:
+        validationMode === 'gps' && distance !== null
+          ? Math.round(distance)
+          : null,
+      radiusMeters: validationMode === 'gps' ? scanRadiusMeters : null,
       visit: serializeVisit(visit),
       ratings: await getCurrentRatingsForBusiness(
         business._id,

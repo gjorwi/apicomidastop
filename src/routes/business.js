@@ -9,6 +9,7 @@ import {
   Product,
   Rating,
   User,
+  VisitCode,
 } from '../models/index.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
@@ -23,6 +24,10 @@ import {
 import { evaluateAchievements } from '../utils/loyalty.js';
 import { couponFinalCost } from '../utils/coupons.js';
 import { validatePricesInput } from '../utils/prices.js';
+import {
+  createVisitCode,
+  serializeVisitCode,
+} from '../utils/visit-codes.js';
 import {
   BUSINESS_COVER_VARIANTS,
   BUSINESS_LOGO_VARIANTS,
@@ -50,6 +55,25 @@ function isValidImage(image) {
   );
 }
 
+function normalizeSubcategories(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of value) {
+    const text = String(item || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .slice(0, 40);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(text);
+    if (result.length >= 8) break;
+  }
+  return result;
+}
+
 async function loadBusiness(req, res, next) {
   const business = await Business.findOne({ owner: req.user._id });
   if (!business) {
@@ -66,7 +90,7 @@ router.use(requireAuth, requireRole('business'), asyncHandler(loadBusiness));
 
 async function businessBundle(business) {
   const [categories, products, ratings] = await Promise.all([
-    Category.find({ isActive: true }).lean(),
+    Category.find({ isActive: true }).sort({ order: 1, name: 1 }).lean(),
     Product.find({ business: business._id }).lean(),
     Rating.find({ business: business._id }).lean(),
   ]);
@@ -127,6 +151,82 @@ router.get(
         categories: bundle.metrics.categories,
       },
     });
+  }),
+);
+
+router.get(
+  '/me/visit-codes',
+  asyncHandler(async (req, res) => {
+    const now = new Date();
+    const codes = await VisitCode.find({ business: req.business._id })
+      .sort({ status: 1, createdAt: -1 })
+      .limit(60)
+      .lean();
+    res.json({ codes: codes.map((code) => serializeVisitCode(code, now)) });
+  }),
+);
+
+router.post(
+  '/me/visit-codes',
+  asyncHandler(async (req, res) => {
+    if (req.business.validationMode !== 'delivery_code') {
+      return res.status(409).json({
+        message:
+          'La validación por código no está activa para este negocio. El administrador debe activarla.',
+      });
+    }
+
+    const now = new Date();
+    const activeCount = await VisitCode.countDocuments({
+      business: req.business._id,
+      status: 'active',
+      expiresAt: { $gt: now },
+    });
+    if (activeCount >= 50) {
+      return res.status(429).json({
+        message:
+          'Tienes demasiados códigos activos. Revoca algunos o espera a que venzan.',
+      });
+    }
+
+    const code = await createVisitCode({
+      businessId: req.business._id,
+      createdBy: req.user._id,
+      note: req.body?.note,
+      validityHours: req.body?.validityHours,
+      maxUses: req.body?.maxUses,
+    });
+
+    res.status(201).json({ code: serializeVisitCode(code) });
+  }),
+);
+
+router.patch(
+  '/me/visit-codes/:id',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f\d]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Código no encontrado.' });
+    }
+    if (req.body?.status !== 'revoked') {
+      return res.status(400).json({
+        message: 'Solo se puede revocar un código activo.',
+      });
+    }
+
+    const code = await VisitCode.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        business: req.business._id,
+        status: 'active',
+      },
+      { $set: { status: 'revoked' } },
+      { new: true },
+    );
+    if (!code) {
+      return res.status(404).json({ message: 'Código activo no encontrado.' });
+    }
+
+    res.json({ code: serializeVisitCode(code) });
   }),
 );
 
@@ -403,6 +503,7 @@ router.post(
       price: basePrice,
       prices,
       emoji: emoji || '🍽️',
+      subcategories: normalizeSubcategories(req.body.subcategories),
       ...imageFields,
       isAvailable: req.body.isAvailable ?? true,
       isActive,
@@ -506,6 +607,9 @@ router.put(
 
     for (const key of allowed) {
       if (req.body[key] !== undefined) product[key] = req.body[key];
+    }
+    if (req.body.subcategories !== undefined) {
+      product.subcategories = normalizeSubcategories(req.body.subcategories);
     }
     await product.save();
     res.json({

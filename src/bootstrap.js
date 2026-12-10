@@ -2,7 +2,7 @@ import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
-import { AppConfig, Category, User, Visit } from './models/index.js';
+import { AppConfig, Category, Rating, User, Visit } from './models/index.js';
 import { baseCategories } from './data/categories.js';
 import {
   DEFAULT_COMING_SOON_ENABLED,
@@ -14,6 +14,7 @@ async function bootstrap() {
 
   await Promise.all([
     Category.syncIndexes(),
+    Rating.syncIndexes(),
     User.syncIndexes(),
     Visit.syncIndexes(),
     AppConfig.syncIndexes(),

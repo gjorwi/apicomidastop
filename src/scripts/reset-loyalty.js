@@ -11,6 +11,7 @@ import {
   User,
   UserAchievement,
   Visit,
+  VisitCode,
 } from '../models/index.js';
 
 const args = new Set(process.argv.slice(2));
@@ -35,6 +36,7 @@ async function collectCounts() {
     couponPurchases,
     ratings,
     visits,
+    visitCodes,
     rankingSnapshots,
   ] = await Promise.all([
     User.countDocuments({}),
@@ -43,6 +45,7 @@ async function collectCounts() {
     CouponPurchase.countDocuments({}),
     Rating.countDocuments({}),
     Visit.countDocuments({}),
+    VisitCode.countDocuments({}),
     RankingSnapshot.countDocuments({}),
   ]);
 
@@ -53,6 +56,7 @@ async function collectCounts() {
     couponPurchases,
     ratings,
     visits,
+    visitCodes,
     rankingSnapshots,
   };
 }
@@ -65,6 +69,7 @@ function printSummary(title, counts) {
   console.log(`- Compras de cupones: ${counts.couponPurchases}`);
   console.log(`- Votos/calificaciones: ${counts.ratings}`);
   console.log(`- Visitas/escaneos: ${counts.visits}`);
+  console.log(`- Códigos de entrega: ${counts.visitCodes}`);
   console.log(
     `- Capturas de rankings: ${counts.rankingSnapshots} ${
       keepRankings ? '(se conservarán)' : '(se borrarán)'
@@ -115,6 +120,7 @@ async function run() {
     purchaseResult,
     ratingResult,
     visitResult,
+    visitCodeResult,
     userResult,
     businessResult,
     snapshotResult,
@@ -124,6 +130,7 @@ async function run() {
     CouponPurchase.deleteMany({}),
     Rating.deleteMany({}),
     Visit.deleteMany({}),
+    VisitCode.deleteMany({}),
     User.updateMany({}, { $set: { points: 0 } }),
     Business.updateMany({}, { $set: { recognition: emptyRecognition() } }),
     keepRankings
@@ -137,6 +144,7 @@ async function run() {
   console.log(`- Compras de cupones borradas: ${purchaseResult.deletedCount || 0}`);
   console.log(`- Votos borrados: ${ratingResult.deletedCount || 0}`);
   console.log(`- Visitas borradas: ${visitResult.deletedCount || 0}`);
+  console.log(`- Códigos de entrega borrados: ${visitCodeResult.deletedCount || 0}`);
   console.log(`- Cupones con stock restaurado: ${restoredCoupons}`);
   console.log(`- Usuarios con puntos en 0: ${userResult.modifiedCount || 0}`);
   console.log(`- Negocios con reconocimiento limpiado: ${businessResult.modifiedCount || 0}`);
