@@ -83,6 +83,7 @@ El endpoint `GET /api/health` informa el estado del servicio y de la conexión c
 - `GET /products`
 - `GET /products/:id`
 - `GET /rankings/:categoryKey`
+- `GET /visit-codes/:code`
 - `GET /recognitions/:slug/:period/:categoryKey`
 - `GET /recognitions/:slug/:period/:categoryKey/image`
 - `POST /ratings`
@@ -136,13 +137,14 @@ El reset de contraseña acepta una contraseña manual de al menos 8 caracteres o
 
 `GET /admin/businesses` incluye los datos del propietario, las fechas de registro y la solicitud aprobada asociada a cada negocio.
 
-`PATCH /admin/businesses/:id` permite cambiar `validationMode` entre `gps` (ubicación en el local) y `delivery_code` (código de entrega para negocios sin local físico).
+`PATCH /admin/businesses/:id` permite cambiar `hasPhysicalLocation`. Si es `true`, el negocio usa `validationMode: gps`; si es `false`, usa `validationMode: delivery_code` y se fuerza `hasDelivery: true`.
 
 ## Reglas de calificación
 
+- El formulario de solicitud indica si el negocio tiene local físico. Al aprobarlo, un local físico valida por GPS; un negocio solo delivery valida por código de entrega.
 - Antes de votar, el cliente debe validar su visita con GPS o con un código de entrega, según el modo configurado por el administrador para cada negocio.
 - En el modo GPS, el cliente escanea el QR del local con la ubicación activada. El escaneo se valida contra la ubicación del negocio y solo se habilita si está dentro del radio configurado (15 metros por defecto, configurable desde `/admin/settings`).
-- En el modo `delivery_code`, el negocio genera un código de entrega desde su panel y lo comparte por WhatsApp con el cliente. El cliente lo valida desde la pantalla de escaneo sin necesidad de GPS. El código tiene vencimiento y límite de usos.
+- En el modo `delivery_code`, el negocio genera un código de entrega desde su panel y lo comparte por WhatsApp con el cliente. El cliente puede abrir el enlace recibido o ingresar el código manualmente desde `/escanear`; no se necesita GPS. El código tiene vencimiento y límite de usos.
 - Los votos de ambos modos cuentan igual para la puntuación y el ranking. La visita conserva las mismas reglas de 2 votos por 24 horas y un dispositivo/cuenta por negocio.
 - Cada escaneo válido registra una visita con 2 votos disponibles y vence a las 24 horas.
 - Solo el primer voto de cada escaneo acredita puntos; el segundo voto cuenta para el ranking pero no vuelve a sumar puntos.

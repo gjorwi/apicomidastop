@@ -65,6 +65,16 @@ const eventLimiter = rateLimit({
   message: { message: 'Demasiados eventos. Intenta de nuevo más tarde.' },
 });
 
+const codeLookupLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    message: 'Demasiados intentos con códigos. Espera un minuto e intenta de nuevo.',
+  },
+});
+
 async function expireStaleVisits(businessId, deviceId) {
   await Visit.updateMany(
     {
@@ -198,7 +208,9 @@ router.get(
           ? {
               product: serializeProduct(top.product, business, top.metrics),
               business: business
-                ? serializeBusiness(business, {}, category)
+                ? serializeBusiness(business, {}, category, {
+                    publicView: true,
+                  })
                 : null,
               score: top.metrics.score,
               ratingsCount: top.metrics.ratingsCount,
@@ -321,6 +333,7 @@ router.get(
           business,
           metrics,
           categoryMap.get(business.categoryKey),
+          { publicView: true },
         );
       })
       .sort((a, b) => (b.score || 0) - (a.score || 0));
@@ -489,7 +502,7 @@ router.get(
           business,
           metrics,
           categoryMap.get(business.categoryKey),
-          { withCover: true, withLogo: true },
+          { withCover: true, withLogo: true, publicView: true },
         ),
         categoryPosition: categoryPosition || null,
         categoryLabel,
@@ -879,6 +892,7 @@ router.get(
       business: serializeBusiness(business, {}, category, {
         withCover: true,
         withLogo: true,
+        publicView: true,
       }),
       category: category ? serializeCategory(category) : null,
     });
@@ -970,7 +984,9 @@ router.get(
           position: item.position,
           product: serializedProduct,
           business: business
-            ? serializeBusiness(business, {}, category)
+            ? serializeBusiness(business, {}, category, {
+                publicView: true,
+              })
             : null,
         };
       });
@@ -1002,7 +1018,9 @@ router.get(
             position: item.position,
             product: serializeProduct(item.product, business, item.metrics),
             business: business
-              ? serializeBusiness(business, {}, category)
+              ? serializeBusiness(business, {}, category, {
+                  publicView: true,
+                })
               : null,
           };
         }),
@@ -1359,6 +1377,7 @@ router.post(
       sector,
       address,
       location,
+      hasPhysicalLocation,
       hasDelivery,
       coverImage,
       termsAccepted,
@@ -1380,7 +1399,8 @@ router.post(
       !municipality ||
       !parish ||
       !address ||
-      typeof hasDelivery !== 'boolean' ||
+      typeof hasPhysicalLocation !== 'boolean' ||
+      (hasPhysicalLocation && typeof hasDelivery !== 'boolean') ||
       !coverImage
     ) {
       return res.status(400).json({
@@ -1448,7 +1468,8 @@ router.post(
       zone: normalizedSector || String(parish).trim() || String(municipality).trim(),
       address: String(address).trim(),
       location: { lat, lng },
-      hasDelivery,
+      hasPhysicalLocation,
+      hasDelivery: hasPhysicalLocation ? hasDelivery : true,
       coverImage,
       description: String(description || '').trim(),
       hours: String(hours || '').trim(),
@@ -1491,6 +1512,72 @@ router.get(
       });
     }
     return res.json(verification);
+  }),
+);
+
+router.get(
+  '/visit-codes/:code',
+  codeLookupLimiter,
+  asyncHandler(async (req, res) => {
+    const code = normalizeVisitCode(req.params.code);
+    if (!code) {
+      return res.status(400).json({ message: 'Código no válido.' });
+    }
+
+    const visitCode = await VisitCode.findOne({ code }).lean();
+    if (!visitCode) {
+      return res.status(404).json({
+        message: 'No encontramos ese código de entrega. Verifícalo e intenta de nuevo.',
+      });
+    }
+
+    const now = new Date();
+    if (visitCode.status !== 'active') {
+      return res.status(409).json({
+        message:
+          'Este código ya fue usado, venció o fue revocado. Pide uno nuevo al negocio.',
+      });
+    }
+    if (visitCode.expiresAt <= now) {
+      await VisitCode.updateOne(
+        { _id: visitCode._id },
+        { $set: { status: 'expired' } },
+      );
+      return res.status(409).json({
+        message: 'Este código de entrega venció. Pide uno nuevo al negocio.',
+      });
+    }
+    if ((visitCode.uses || 0) >= visitCode.maxUses) {
+      await VisitCode.updateOne(
+        { _id: visitCode._id },
+        { $set: { status: 'used' } },
+      );
+      return res.status(409).json({
+        message: 'Este código de entrega ya alcanzó su límite de usos.',
+      });
+    }
+
+    const business = await Business.findOne({
+      _id: visitCode.business,
+      status: 'approved',
+      validationMode: 'delivery_code',
+    })
+      .select('slug name')
+      .lean();
+    if (!business) {
+      return res.status(409).json({
+        message: 'El negocio no está disponible para validar por código.',
+      });
+    }
+
+    return res.json({
+      code,
+      expiresAt: visitCode.expiresAt,
+      business: {
+        id: business.slug,
+        name: business.name,
+      },
+    });
   }),
 );
 

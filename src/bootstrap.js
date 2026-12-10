@@ -2,7 +2,14 @@ import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
-import { AppConfig, Category, Rating, User, Visit } from './models/index.js';
+import {
+  AppConfig,
+  Business,
+  Category,
+  Rating,
+  User,
+  Visit,
+} from './models/index.js';
 import { baseCategories } from './data/categories.js';
 import {
   DEFAULT_COMING_SOON_ENABLED,
@@ -13,11 +20,35 @@ async function bootstrap() {
   await connectDB();
 
   await Promise.all([
+    Business.syncIndexes(),
     Category.syncIndexes(),
     Rating.syncIndexes(),
     User.syncIndexes(),
     Visit.syncIndexes(),
     AppConfig.syncIndexes(),
+  ]);
+
+  // Los negocios existentes se consideran locales físicos salvo que ya
+  // estuvieran usando la validación por código de entrega.
+  await Promise.all([
+    Business.updateMany(
+      {
+        hasPhysicalLocation: { $exists: false },
+        validationMode: 'delivery_code',
+      },
+      { $set: { hasPhysicalLocation: false, hasDelivery: true } },
+    ),
+    Business.updateMany(
+      {
+        hasPhysicalLocation: { $exists: false },
+        validationMode: { $ne: 'delivery_code' },
+      },
+      { $set: { hasPhysicalLocation: true } },
+    ),
+    Business.updateMany(
+      { hasPhysicalLocation: false },
+      { $set: { hasDelivery: true } },
+    ),
   ]);
 
   await AppConfig.updateOne(

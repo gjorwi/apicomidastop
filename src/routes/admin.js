@@ -268,6 +268,7 @@ router.patch(
         }
       }
 
+      const hasPhysicalLocation = request.hasPhysicalLocation !== false;
       const business = await Business.create({
         _id: businessId,
         slug: await uniqueSlug(request.businessName),
@@ -277,7 +278,11 @@ router.patch(
         municipality: request.municipality || '',
         parish: request.parish || '',
         sector: request.sector || '',
-        hasDelivery: Boolean(request.hasDelivery),
+        hasPhysicalLocation,
+        hasDelivery: hasPhysicalLocation
+          ? Boolean(request.hasDelivery)
+          : true,
+        validationMode: hasPhysicalLocation ? 'gps' : 'delivery_code',
         ...coverFields,
         location: {
           lat: request.location?.lat ?? null,
@@ -489,11 +494,11 @@ router.patch(
       return res.status(400).json({ message: 'Fecha de premium no válida.' });
     }
     if (
-      req.body.validationMode !== undefined &&
-      !['gps', 'delivery_code'].includes(req.body.validationMode)
+      req.body.hasPhysicalLocation !== undefined &&
+      typeof req.body.hasPhysicalLocation !== 'boolean'
     ) {
       return res.status(400).json({
-        message: 'Modo de validación de votos no válido.',
+        message: 'Tipo de establecimiento no válido.',
       });
     }
     if (req.body.featuredAd !== undefined) {
@@ -521,10 +526,18 @@ router.patch(
       'premiumPlan',
       'premiumUntil',
       'recognition',
-      'validationMode',
+      'hasPhysicalLocation',
     ];
     for (const key of allowed) {
       if (req.body[key] !== undefined) business[key] = req.body[key];
+    }
+    if (req.body.hasPhysicalLocation !== undefined) {
+      business.validationMode = req.body.hasPhysicalLocation
+        ? 'gps'
+        : 'delivery_code';
+      if (!req.body.hasPhysicalLocation) {
+        business.hasDelivery = true;
+      }
     }
     if (req.body.featuredAd !== undefined) {
       const featuredAd = req.body.featuredAd || {};

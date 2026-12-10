@@ -36,6 +36,8 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
     : categoryLabel
       ? [{ id: business.categoryKey, label: categoryLabel }]
       : [];
+  const hidePhysicalLocation =
+    Boolean(options.publicView) && business.hasPhysicalLocation === false;
 
   return {
     id: business.slug,
@@ -48,16 +50,21 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
     municipality: business.municipality || '',
     parish: business.parish || '',
     sector: business.sector || '',
-    location: {
-      lat: business.location?.lat ?? null,
-      lng: business.location?.lng ?? null,
-    },
+    location: hidePhysicalLocation
+      ? { lat: null, lng: null }
+      : {
+          lat: business.location?.lat ?? null,
+          lng: business.location?.lng ?? null,
+        },
+    hasPhysicalLocation: business.hasPhysicalLocation !== false,
     hasDelivery: Boolean(business.hasDelivery),
     deliveryShortFee: business.deliveryShortFee ?? null,
     deliveryLongFee: business.deliveryLongFee ?? null,
     freeDeliveryFrom: business.freeDeliveryFrom ?? null,
-    address: business.address,
-    locationReference: business.locationReference || '',
+    address: hidePhysicalLocation ? '' : business.address,
+    locationReference: hidePhysicalLocation
+      ? ''
+      : business.locationReference || '',
     phone: business.phone,
     whatsapp: business.whatsapp,
     description: business.description,
@@ -205,6 +212,7 @@ export function serializeRequest(request, options = {}) {
       lat: request.location?.lat ?? null,
       lng: request.location?.lng ?? null,
     },
+    hasPhysicalLocation: request.hasPhysicalLocation !== false,
     hasDelivery: Boolean(request.hasDelivery),
     ...(options.withCover ? { coverImage: request.coverImage || '' } : {}),
     termsAcceptedAt: request.terms?.acceptedAt || null,

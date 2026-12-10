@@ -30,6 +30,7 @@ const BusinessSchema = new Schema(
     municipality: { type: String, default: '', trim: true },
     parish: { type: String, default: '', trim: true },
     sector: { type: String, default: '', trim: true },
+    hasPhysicalLocation: { type: Boolean, default: true, index: true },
     hasDelivery: { type: Boolean, default: false },
     deliveryShortFee: { type: Number, default: null, min: 0 },
     deliveryLongFee: { type: Number, default: null, min: 0 },
@@ -463,6 +464,7 @@ const BusinessRequestSchema = new Schema(
       lat: { type: Number, default: null },
       lng: { type: Number, default: null },
     },
+    hasPhysicalLocation: { type: Boolean, default: true },
     hasDelivery: { type: Boolean, default: false },
     coverImage: { type: String, default: '' },
     terms: {
