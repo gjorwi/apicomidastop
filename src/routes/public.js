@@ -104,6 +104,7 @@ async function getCurrentRatingsForBusiness(businessId, userId) {
       return [
         String(rating.product),
         {
+          id: String(rating._id),
           score: rating.score,
           comment: rating.comment || '',
           revisionCount,
@@ -1357,6 +1358,46 @@ router.post(
       pointsEarned,
       pointsBalance,
       achievementsUnlocked,
+    });
+  }),
+);
+
+router.patch(
+  '/ratings/:id/comment',
+  requireAuth,
+  requireRole('client'),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!/^[a-f\d]{24}$/i.test(id)) {
+      return res.status(400).json({ message: 'Puntuación no válida.' });
+    }
+
+    const comment = String(req.body?.comment || '').trim().slice(0, 500);
+    const rating = await Rating.findOneAndUpdate(
+      {
+        _id: id,
+        user: req.user._id,
+        period: getPeriod(),
+      },
+      { $set: { comment } },
+      { new: true },
+    );
+    if (!rating) {
+      return res.status(404).json({
+        message: 'No encontramos tu puntuación de este mes.',
+      });
+    }
+
+    const revisionCount = Number(rating.revisionCount) || 0;
+    return res.json({
+      rating: {
+        id: String(rating._id),
+        productId: String(rating.product),
+        score: rating.score,
+        comment: rating.comment || '',
+        revisionCount,
+        canRevise: revisionCount < 1,
+      },
     });
   }),
 );
