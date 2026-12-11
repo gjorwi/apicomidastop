@@ -160,10 +160,18 @@ export function computeBusinessMetrics({
     })
     .filter(Boolean);
 
+  const declaredCategoryKeys = Array.isArray(business?.categoryKeys)
+    ? business.categoryKeys.filter(Boolean)
+    : [];
+  const offeredCategoryKeys = new Set(
+    [
+      ...declaredCategoryKeys,
+      business?.categoryKey,
+      ...activeProducts.map((product) => product.categoryKey),
+    ].filter(Boolean),
+  );
   const offeredCategories = categories
-    .filter((category) =>
-      activeProducts.some((product) => product.categoryKey === category.key),
-    )
+    .filter((category) => offeredCategoryKeys.has(category.key))
     .map((category) => ({ id: category.key, label: category.name }));
 
   return {
@@ -247,4 +255,59 @@ export function buildCategoryRanking({
       product: item.product,
       metrics: item.metrics,
     }));
+}
+
+/**
+ * Devuelve, para cada negocio, las posiciones que ocupa en cada categoría
+ * según su mejor plato puntuado. Solo considera categorías con platos
+ * puntuados, de modo que un negocio no aparezca como "#1" en una categoría
+ * donde todavía no tiene puntuaciones.
+ */
+export function buildBusinessCategoryPositions({
+  products,
+  ratings,
+  categories,
+  minRatings = 1,
+  asOf = new Date(),
+}) {
+  const positionsByBusiness = new Map();
+
+  for (const category of categories) {
+    const ranking = buildCategoryRanking({
+      products,
+      ratings,
+      categories,
+      categoryKey: category.key,
+      minRatings,
+      asOf,
+    });
+    const seenBusinesses = new Set();
+
+    for (const entry of ranking) {
+      const businessId = String(entry.product.business);
+      if (seenBusinesses.has(businessId)) continue;
+      seenBusinesses.add(businessId);
+
+      if (!positionsByBusiness.has(businessId)) {
+        positionsByBusiness.set(businessId, []);
+      }
+      positionsByBusiness.get(businessId).push({
+        categoryKey: category.key,
+        categoryLabel: category.name,
+        position: entry.position,
+        productName: entry.product.name,
+        score: entry.metrics.score ?? null,
+      });
+    }
+  }
+
+  for (const positions of positionsByBusiness.values()) {
+    positions.sort(
+      (a, b) =>
+        a.position - b.position ||
+        a.categoryLabel.localeCompare(b.categoryLabel, 'es'),
+    );
+  }
+
+  return positionsByBusiness;
 }

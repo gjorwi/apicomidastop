@@ -1,4 +1,5 @@
 import { getProductPrices, lowestPrice } from './prices.js';
+import { categoryKeysFromBusiness, normalizeCategoryKeys } from './categories.js';
 
 function formatDisplayName(value) {
   const text = String(value || '').trim().replace(/\s+/g, ' ');
@@ -31,6 +32,7 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
     (business.categoryKey === 'otro'
       ? business.categoryOther || 'Otro'
       : business.categoryKey);
+  const categoryKeys = categoryKeysFromBusiness(business);
   const offeredCategories = metrics.offeredCategories?.length
     ? metrics.offeredCategories
     : categoryLabel
@@ -44,6 +46,7 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
     _id: String(business._id),
     name: formatDisplayName(business.name),
     categoryKey: business.categoryKey,
+    categoryKeys,
     category: categoryLabel,
     categoryOther: business.categoryOther || '',
     zone: business.zone,
@@ -200,6 +203,13 @@ export function serializeRequest(request, options = {}) {
     phone: request.phone,
     whatsapp: request.whatsapp,
     categoryKey: request.categoryKey,
+    categoryKeys: normalizeCategoryKeys(
+      request.categoryKeys?.length
+        ? request.categoryKeys
+        : request.categoryKey
+          ? [request.categoryKey]
+          : [],
+    ),
     zone: request.zone,
     address: request.address,
     description: request.description,

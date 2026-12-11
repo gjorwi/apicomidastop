@@ -274,6 +274,10 @@ router.patch(
         slug: await uniqueSlug(request.businessName),
         name: request.businessName,
         categoryKey: request.categoryKey,
+        categoryKeys:
+          Array.isArray(request.categoryKeys) && request.categoryKeys.length
+            ? request.categoryKeys
+            : [request.categoryKey].filter(Boolean),
         categoryOther: request.categoryOther || '',
         municipality: request.municipality || '',
         parish: request.parish || '',
@@ -340,7 +344,7 @@ router.get(
         Rating.find({}).lean(),
         BusinessRequest.find({ status: 'approved' })
           .select(
-            'businessName ownerName email phone whatsapp categoryKey categoryOther zone municipality parish sector address location hasDelivery description hours terms notes createdAt reviewedAt reviewedBy',
+            'businessName ownerName email phone whatsapp categoryKey categoryKeys categoryOther zone municipality parish sector address location hasDelivery description hours terms notes createdAt reviewedAt reviewedBy',
           )
           .sort({ createdAt: -1 })
           .lean(),
@@ -414,6 +418,12 @@ router.get(
             phone: request.phone || '',
             whatsapp: request.whatsapp || '',
             categoryKey: request.categoryKey || '',
+            categoryKeys:
+              Array.isArray(request.categoryKeys) && request.categoryKeys.length
+                ? request.categoryKeys
+                : request.categoryKey
+                  ? [request.categoryKey]
+                  : [],
             categoryOther: request.categoryOther || '',
             zone: request.zone || '',
             municipality: request.municipality || '',

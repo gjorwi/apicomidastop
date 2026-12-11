@@ -30,12 +30,14 @@ import {
 import { distanceInMeters, isValidCoordinates } from '../utils/geo.js';
 import { getPlatformSettings } from '../utils/settings.js';
 import {
+  buildBusinessCategoryPositions,
   buildCategoryRanking,
   computeBusinessMetrics,
   computeProductMetrics,
   getPeriod,
   getPreviousPeriod,
 } from '../utils/scoring.js';
+import { categoryKeysFromBusiness, normalizeCategoryKeys } from '../utils/categories.js';
 import {
   serializeBusiness,
   serializeCategory,
@@ -310,17 +312,32 @@ router.get(
     const { open, category, q } = req.query;
     const { categories, businesses, products, ratings } = await getCatalog();
     const categoryMap = new Map(categories.map((item) => [item.key, item]));
+    const approvedBusinessIds = new Set(
+      businesses.map((business) => String(business._id)),
+    );
+    const availableProducts = products.filter((product) =>
+      approvedBusinessIds.has(String(product.business)),
+    );
+    const categoryPositionsByBusiness = buildBusinessCategoryPositions({
+      products: availableProducts,
+      ratings,
+      categories,
+      minRatings: 1,
+    });
     const normalizedQuery = String(q || '').toLowerCase().trim();
 
     const items = businesses
       .filter((business) => {
         if (open === '1' && !business.isOpen) return false;
         if (category && category !== 'todos') {
-          const hasCategory = products.some(
-            (product) =>
-              String(product.business) === String(business._id) &&
-              product.categoryKey === category,
-          );
+          const declaredCategories = categoryKeysFromBusiness(business);
+          const hasCategory =
+            declaredCategories.includes(category) ||
+            products.some(
+              (product) =>
+                String(product.business) === String(business._id) &&
+                product.categoryKey === category,
+            );
           if (!hasCategory) return false;
         }
         if (!normalizedQuery) return true;
@@ -330,31 +347,21 @@ router.get(
       })
       .map((business) => {
         const metrics = businessMetrics(business, products, ratings, categories);
-        return serializeBusiness(
+        const categoryPositions =
+          categoryPositionsByBusiness.get(String(business._id)) || [];
+        const topPosition = categoryPositions[0] || null;
+        const item = serializeBusiness(
           business,
           metrics,
           categoryMap.get(business.categoryKey),
           { publicView: true },
         );
+        item.categoryPositions = categoryPositions;
+        item.categoryPosition = topPosition?.position ?? null;
+        item.categoryLabel = topPosition?.categoryLabel || item.category;
+        return item;
       })
       .sort((a, b) => (b.score || 0) - (a.score || 0));
-
-    const byCategory = new Map();
-    for (const item of items) {
-      if (!byCategory.has(item.categoryKey)) byCategory.set(item.categoryKey, []);
-      byCategory.get(item.categoryKey).push(item);
-    }
-    for (const group of byCategory.values()) {
-      group.sort(
-        (a, b) =>
-          (b.score || 0) - (a.score || 0) ||
-          (b.ratingsCount || 0) - (a.ratingsCount || 0),
-      );
-      group.forEach((item, index) => {
-        item.categoryPosition = index + 1;
-        item.categoryLabel = item.category;
-      });
-    }
 
     res.json({ businesses: items });
   }),
@@ -454,10 +461,16 @@ router.get(
     );
 
     const catalog = await getCatalog();
+    const approvedBusinessIds = new Set(
+      catalog.businesses.map((item) => String(item._id)),
+    );
+    const availableCatalogProducts = catalog.products.filter((product) =>
+      approvedBusinessIds.has(String(product.business)),
+    );
     const positionsByProduct = new Map();
     for (const categoryItem of catalog.categories) {
       const ranking = buildCategoryRanking({
-        products: catalog.products,
+        products: availableCatalogProducts,
         ratings: catalog.ratings,
         categories: catalog.categories,
         categoryKey: categoryItem.key,
@@ -471,27 +484,16 @@ router.get(
       }
     }
 
-    const categoryPeers = catalog.businesses
-      .filter((item) => item.categoryKey === business.categoryKey)
-      .map((item) => ({
-        business: item,
-        metrics: businessMetrics(
-          item,
-          catalog.products,
-          catalog.ratings,
-          catalog.categories,
-        ),
-      }))
-      .sort(
-        (a, b) =>
-          (b.metrics.score || 0) - (a.metrics.score || 0) ||
-          (b.metrics.ratingsCount || 0) - (a.metrics.ratingsCount || 0),
-      );
-    const categoryPosition =
-      categoryPeers.findIndex(
-        (item) => String(item.business._id) === String(business._id),
-      ) + 1;
-    const categoryLabel =
+    const categoryPositionsByBusiness = buildBusinessCategoryPositions({
+      products: availableCatalogProducts,
+      ratings: catalog.ratings,
+      categories: catalog.categories,
+      minRatings: 1,
+    });
+    const categoryPositions =
+      categoryPositionsByBusiness.get(String(business._id)) || [];
+    const topPosition = categoryPositions[0] || null;
+    const primaryCategoryLabel =
       categoryMap.get(business.categoryKey)?.name || business.categoryKey;
     const recognitions = await getBusinessRecognitions(business, {
       categories,
@@ -505,8 +507,9 @@ router.get(
           categoryMap.get(business.categoryKey),
           { withCover: true, withLogo: true, publicView: true },
         ),
-        categoryPosition: categoryPosition || null,
-        categoryLabel,
+        categoryPositions,
+        categoryPosition: topPosition?.position ?? null,
+        categoryLabel: topPosition?.categoryLabel || primaryCategoryLabel,
         recognitions,
       },
       products: products.map((product) =>
@@ -1414,6 +1417,7 @@ router.post(
       phone,
       whatsapp,
       categoryKey,
+      categoryKeys,
       categoryOther,
       municipality,
       parish,
@@ -1428,7 +1432,20 @@ router.post(
       hours,
     } = req.body || {};
 
-    const otherCategory = categoryKey === 'otro';
+    const requestedCategoryKeys = normalizeCategoryKeys(
+      Array.isArray(categoryKeys) && categoryKeys.length
+        ? categoryKeys
+        : categoryKey
+          ? [categoryKey]
+          : [],
+    );
+    const resolvedCategoryKey =
+      categoryKey &&
+      categoryKey !== 'otro' &&
+      requestedCategoryKeys.includes(categoryKey)
+        ? categoryKey
+        : requestedCategoryKeys.find((key) => key !== 'otro') || 'otro';
+    const otherCategory = requestedCategoryKeys.includes('otro');
     const lat = location?.lat;
     const lng = location?.lng;
 
@@ -1438,7 +1455,7 @@ router.post(
       !email ||
       !phone ||
       !whatsapp ||
-      !categoryKey ||
+      !requestedCategoryKeys.length ||
       !municipality ||
       !parish ||
       !address ||
@@ -1455,8 +1472,17 @@ router.post(
         message: 'Escribe el tipo de negocio en la opción "Otro".',
       });
     }
-    if (!otherCategory && !(await Category.exists({ key: categoryKey, isActive: true }))) {
-      return res.status(400).json({ message: 'Categoría no válida.' });
+    const realCategoryKeys = requestedCategoryKeys.filter(
+      (key) => key !== 'otro',
+    );
+    if (realCategoryKeys.length) {
+      const validCategories = await Category.countDocuments({
+        key: { $in: realCategoryKeys },
+        isActive: true,
+      });
+      if (validCategories !== realCategoryKeys.length) {
+        return res.status(400).json({ message: 'Categoría no válida.' });
+      }
     }
     if (
       typeof lat !== 'number' ||
@@ -1503,7 +1529,8 @@ router.post(
       email: String(email).toLowerCase().trim(),
       phone: String(phone).trim(),
       whatsapp: String(whatsapp).trim(),
-      categoryKey,
+      categoryKey: resolvedCategoryKey,
+      categoryKeys: requestedCategoryKeys,
       categoryOther: otherCategory ? String(categoryOther).trim() : '',
       municipality: String(municipality).trim(),
       parish: String(parish).trim(),

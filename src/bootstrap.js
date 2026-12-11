@@ -49,6 +49,15 @@ async function bootstrap() {
       { hasPhysicalLocation: false },
       { $set: { hasDelivery: true } },
     ),
+    Business.updateMany(
+      {
+        $or: [
+          { categoryKeys: { $exists: false } },
+          { categoryKeys: { $size: 0 } },
+        ],
+      },
+      [{ $set: { categoryKeys: ['$categoryKey'] } }],
+    ),
   ]);
 
   await AppConfig.updateOne(

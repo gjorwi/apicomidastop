@@ -25,6 +25,9 @@ import { evaluateAchievements } from '../utils/loyalty.js';
 import { couponFinalCost } from '../utils/coupons.js';
 import { validatePricesInput } from '../utils/prices.js';
 import {
+  normalizeCategoryKeys,
+} from '../utils/categories.js';
+import {
   createVisitCode,
   serializeVisitCode,
 } from '../utils/visit-codes.js';
@@ -263,7 +266,6 @@ router.put(
   asyncHandler(async (req, res) => {
     const allowed = [
       'name',
-      'categoryKey',
       'zone',
       'address',
       'phone',
@@ -405,6 +407,47 @@ router.put(
       ) {
         return res.status(400).json({ message: 'Ubicación no válida.' });
       }
+    }
+    if (req.body.categoryKey !== undefined || req.body.categoryKeys !== undefined) {
+      const nextCategoryKeys = normalizeCategoryKeys(
+        req.body.categoryKeys !== undefined
+          ? req.body.categoryKeys
+          : req.body.categoryKey
+            ? [req.body.categoryKey]
+            : [],
+      );
+      if (!nextCategoryKeys.length) {
+        return res.status(400).json({
+          message: 'Selecciona al menos una categoría que maneje el local.',
+        });
+      }
+      const realCategoryKeys = nextCategoryKeys.filter((key) => key !== 'otro');
+      if (realCategoryKeys.length) {
+        const validCategories = await Category.countDocuments({
+          key: { $in: realCategoryKeys },
+          isActive: true,
+        });
+        if (validCategories !== realCategoryKeys.length) {
+          return res.status(400).json({ message: 'Categoría no válida.' });
+        }
+      }
+      if (
+        nextCategoryKeys.includes('otro') &&
+        String(req.body.categoryOther ?? req.business.categoryOther ?? '').trim()
+          .length < 2
+      ) {
+        return res.status(400).json({
+          message: 'Escribe el tipo de negocio en la opción "Otro".',
+        });
+      }
+      req.business.categoryKeys = nextCategoryKeys;
+      const requestedPrimary = req.body.categoryKey;
+      req.business.categoryKey =
+        requestedPrimary &&
+        requestedPrimary !== 'otro' &&
+        nextCategoryKeys.includes(requestedPrimary)
+          ? requestedPrimary
+          : nextCategoryKeys.find((key) => key !== 'otro') || 'otro';
     }
     for (const key of allowed) {
       if (req.body[key] !== undefined) req.business[key] = req.body[key];
