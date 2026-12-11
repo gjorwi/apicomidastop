@@ -108,10 +108,36 @@ async function businessBundle(business) {
     ]),
   );
 
+  const productMap = new Map(
+    products.map((product) => [String(product._id), product]),
+  );
+
+  const suggestions = ratings
+    .filter((rating) => String(rating.comment || '').trim())
+    .sort(
+      (a, b) =>
+        new Date(b.createdAt || 0).getTime() -
+        new Date(a.createdAt || 0).getTime(),
+    )
+    .slice(0, 30)
+    .map((rating) => {
+      const product = productMap.get(String(rating.product));
+      return {
+        id: String(rating._id),
+        productId: String(rating.product),
+        productName: product?.name || 'Plato',
+        productEmoji: product?.emoji || '🍽️',
+        score: rating.score,
+        comment: rating.comment,
+        createdAt: rating.createdAt,
+      };
+    });
+
   return {
     categories,
     products,
     metrics,
+    suggestions,
     business: serializeBusiness(
       business,
       metrics,
@@ -137,6 +163,7 @@ router.get(
     res.json({
       business: bundle.business,
       products: bundle.serializedProducts,
+      suggestions: bundle.suggestions,
       categories: bundle.categories.map((category) => ({
         id: category.key,
         label: category.name,

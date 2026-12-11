@@ -87,6 +87,7 @@ El endpoint `GET /api/health` informa el estado del servicio y de la conexión c
 - `GET /recognitions/:slug/:period/:categoryKey`
 - `GET /recognitions/:slug/:period/:categoryKey/image`
 - `POST /ratings`
+- `PATCH /ratings/:productId/comment`
 - `GET /ratings/:productId`
 - `POST /business-requests`
 

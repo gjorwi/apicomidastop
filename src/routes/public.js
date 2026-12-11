@@ -1347,6 +1347,7 @@ router.post(
         id: String(rating._id),
         productId: String(product._id),
         score: rating.score,
+        comment: rating.comment || '',
         period: rating.period,
         revisionCount: Number(rating.revisionCount) || 0,
         canRevise: (Number(rating.revisionCount) || 0) < 1,
@@ -1363,19 +1364,19 @@ router.post(
 );
 
 router.patch(
-  '/ratings/:id/comment',
+  '/ratings/:productId/comment',
   requireAuth,
   requireRole('client'),
   asyncHandler(async (req, res) => {
-    const id = String(req.params.id || '');
-    if (!/^[a-f\d]{24}$/i.test(id)) {
-      return res.status(400).json({ message: 'Puntuación no válida.' });
+    const productId = String(req.params.productId || '');
+    if (!/^[a-f\d]{24}$/i.test(productId)) {
+      return res.status(400).json({ message: 'Plato no válido.' });
     }
 
     const comment = String(req.body?.comment || '').trim().slice(0, 500);
     const rating = await Rating.findOneAndUpdate(
       {
-        _id: id,
+        product: productId,
         user: req.user._id,
         period: getPeriod(),
       },
@@ -1384,7 +1385,8 @@ router.patch(
     );
     if (!rating) {
       return res.status(404).json({
-        message: 'No encontramos tu puntuación de este mes.',
+        message:
+          'No encontramos tu puntuación de este plato este mes. Vota primero para dejar tu sugerencia.',
       });
     }
 
