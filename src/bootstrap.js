@@ -6,6 +6,7 @@ import {
   AppConfig,
   Business,
   Category,
+  PasswordResetRequest,
   Rating,
   User,
   Visit,
@@ -25,6 +26,7 @@ async function bootstrap() {
     Rating.syncIndexes(),
     User.syncIndexes(),
     Visit.syncIndexes(),
+    PasswordResetRequest.syncIndexes(),
     AppConfig.syncIndexes(),
   ]);
 

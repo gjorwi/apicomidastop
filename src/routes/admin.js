@@ -11,6 +11,7 @@ import {
   Category,
   Coupon,
   CouponPurchase,
+  PasswordResetRequest,
   Product,
   RankingSnapshot,
   Rating,
@@ -1208,6 +1209,82 @@ router.post(
   }),
 );
 
+router.get(
+  '/password-reset-requests',
+  asyncHandler(async (req, res) => {
+    const requestedStatus = String(req.query.status || '');
+    const filter = ['pending', 'resolved', 'rejected'].includes(
+      requestedStatus,
+    )
+      ? { status: requestedStatus }
+      : {};
+
+    const requests = await PasswordResetRequest.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+    const userIds = [...new Set(requests.map((request) => String(request.user)))];
+    const users = userIds.length
+      ? await User.find({ _id: { $in: userIds } })
+          .select('name email role status business')
+          .lean()
+      : [];
+    const userMap = new Map(
+      users.map((user) => [String(user._id), user]),
+    );
+    const businessIds = [
+      ...new Set(
+        users
+          .map((user) => user.business)
+          .filter(Boolean)
+          .map(String),
+      ),
+    ];
+    const businesses = businessIds.length
+      ? await Business.find({ _id: { $in: businessIds } })
+          .select('name slug')
+          .lean()
+      : [];
+    const businessMap = new Map(
+      businesses.map((business) => [String(business._id), business]),
+    );
+
+    return res.json({
+      requests: requests.map((request) => {
+        const user = userMap.get(String(request.user)) || null;
+        const business = user?.business
+          ? businessMap.get(String(user.business)) || null
+          : null;
+        return {
+          id: String(request._id),
+          status: request.status,
+          email: request.email || user?.email || '',
+          createdAt: request.createdAt,
+          resolvedAt: request.resolvedAt || null,
+          user: user
+            ? {
+                id: String(user._id),
+                name: user.name || '',
+                email: user.email || request.email || '',
+                role: user.role || '',
+                status: user.status || '',
+                businessName: business?.name || '',
+                businessSlug: business?.slug || '',
+              }
+            : null,
+          business: business
+            ? {
+                id: String(business._id),
+                name: business.name || '',
+                slug: business.slug || '',
+              }
+            : null,
+        };
+      }),
+    });
+  }),
+);
+
 router.patch(
   '/users/:id',
   asyncHandler(async (req, res) => {
@@ -1257,6 +1334,16 @@ router.post(
       providedPassword || randomBytes(6).toString('base64url');
     user.passwordHash = await bcrypt.hash(password, 10);
     await user.save();
+    await PasswordResetRequest.updateMany(
+      { user: user._id, status: 'pending' },
+      {
+        $set: {
+          status: 'resolved',
+          resolvedAt: new Date(),
+          resolvedBy: req.user._id,
+        },
+      },
+    );
 
     res.json({
       message: 'Contraseña actualizada.',

@@ -9,6 +9,7 @@ import { connectDB } from './config/db.js';
 import {
   Coupon,
   CouponPurchase,
+  PasswordResetRequest,
   PointTransaction,
   User,
   UserAchievement,
@@ -120,6 +121,7 @@ async function start() {
     PointTransaction.syncIndexes(),
     UserAchievement.syncIndexes(),
     VisitCode.syncIndexes(),
+    PasswordResetRequest.syncIndexes(),
   ]).catch((error) => {
     console.error('No se pudieron sincronizar los índices:', error.message);
   });

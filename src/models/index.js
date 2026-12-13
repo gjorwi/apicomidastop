@@ -447,6 +447,26 @@ const UserSchema = new Schema(
   { timestamps: true },
 );
 
+const PasswordResetRequestSchema = new Schema(
+  {
+    user: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    email: { type: String, required: true, lowercase: true, trim: true },
+    business: { type: Schema.Types.ObjectId, ref: 'Business', default: null, index: true },
+    status: {
+      type: String,
+      enum: ['pending', 'resolved', 'rejected'],
+      default: 'pending',
+      index: true,
+    },
+    resolvedAt: { type: Date, default: null },
+    resolvedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  },
+  { timestamps: true },
+);
+
+PasswordResetRequestSchema.index({ user: 1, status: 1 });
+PasswordResetRequestSchema.index({ status: 1, createdAt: -1 });
+
 const BusinessRequestSchema = new Schema(
   {
     businessName: { type: String, required: true, trim: true },
@@ -562,6 +582,9 @@ export const Visit = models.Visit || model('Visit', VisitSchema);
 export const VisitCode =
   models.VisitCode || model('VisitCode', VisitCodeSchema);
 export const User = models.User || model('User', UserSchema);
+export const PasswordResetRequest =
+  models.PasswordResetRequest ||
+  model('PasswordResetRequest', PasswordResetRequestSchema);
 export const BusinessRequest =
   models.BusinessRequest || model('BusinessRequest', BusinessRequestSchema);
 export const RankingSnapshot =

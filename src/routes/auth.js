@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
-import { Business, User, Visit } from '../models/index.js';
+import { Business, PasswordResetRequest, User, Visit } from '../models/index.js';
 import { requireAuth, requireRole, signToken } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { awardWelcomePoints, evaluateAchievements } from '../utils/loyalty.js';
@@ -58,6 +58,37 @@ router.post(
           }
         : null,
     });
+  }),
+);
+
+router.post(
+  '/password-reset-requests',
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Escribe un correo válido.' });
+    }
+
+    const genericMessage =
+      'Si el correo pertenece a una cuenta de negocio, el administrador recibirá la solicitud y se pondrá en contacto contigo.';
+    const user = await User.findOne({ email, role: 'business' }).lean();
+    if (!user) {
+      return res.status(201).json({ message: genericMessage });
+    }
+
+    const pending = await PasswordResetRequest.findOne({
+      user: user._id,
+      status: 'pending',
+    }).lean();
+    if (!pending) {
+      await PasswordResetRequest.create({
+        user: user._id,
+        email,
+        business: user.business || null,
+      });
+    }
+
+    return res.status(201).json({ message: genericMessage });
   }),
 );
 
@@ -239,6 +270,32 @@ router.get(
           }
         : null,
     });
+  }),
+);
+
+router.post(
+  '/me/password',
+  requireAuth,
+  requireRole('business'),
+  asyncHandler(async (req, res) => {
+    const password = String(req.body?.password ?? '');
+    const confirmPassword = String(req.body?.confirmPassword ?? '');
+
+    if (password.length < 8) {
+      return res.status(400).json({
+        message: 'La nueva contraseña debe tener al menos 8 caracteres.',
+      });
+    }
+    if (password !== confirmPassword) {
+      return res.status(400).json({
+        message: 'La nueva contraseña y su confirmación no coinciden.',
+      });
+    }
+
+    req.user.passwordHash = await bcrypt.hash(password, 10);
+    await req.user.save();
+
+    return res.json({ message: 'Contraseña actualizada correctamente.' });
   }),
 );
 
