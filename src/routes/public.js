@@ -54,7 +54,7 @@ import { normalizeVisitCode } from '../utils/visit-codes.js';
 
 const router = Router();
 
-const TERMS_VERSION = '2026-11';
+const TERMS_VERSION = '2026-12';
 const MAX_COVER_LENGTH = 700_000;
 const VISIT_MAX_VOTES = 2;
 const VISIT_TTL_MS = 24 * 60 * 60 * 1000;

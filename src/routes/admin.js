@@ -12,11 +12,15 @@ import {
   Coupon,
   CouponPurchase,
   PasswordResetRequest,
+  PointTransaction,
   Product,
+  Promotion,
   RankingSnapshot,
   Rating,
   User,
+  UserAchievement,
   Visit,
+  VisitCode,
 } from '../models/index.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
@@ -33,11 +37,13 @@ import {
 import {
   BUSINESS_COVER_VARIANTS,
   checkStorageConnection,
+  destroyStorageImages,
   getStorageStatus,
   isStorageConfigured,
   uploadImageVariants,
 } from '../utils/storage.js';
 import { ACHIEVEMENT_CODES } from '../utils/achievement-catalog.js';
+import { getResetCounts, resetPlatformData } from '../utils/reset.js';
 import {
   MAX_DAILY_RATING_POINTS,
   POINTS_WELCOME,
@@ -182,6 +188,31 @@ router.get(
   '/storage/check',
   asyncHandler(async (_req, res) => {
     res.json(await checkStorageConnection());
+  }),
+);
+
+router.get(
+  '/maintenance/reset-preview',
+  asyncHandler(async (_req, res) => {
+    res.json({ counts: await getResetCounts() });
+  }),
+);
+
+router.post(
+  '/maintenance/reset',
+  asyncHandler(async (req, res) => {
+    if (String(req.body?.confirm || '').trim().toUpperCase() !== 'REINICIAR') {
+      return res.status(400).json({
+        message: 'Escribe REINICIAR para confirmar el reset.',
+      });
+    }
+
+    const result = await resetPlatformData({
+      includeClients: true,
+      deleteEvents: true,
+      keepRankings: false,
+    });
+    return res.json({ message: 'Reset completado.', result });
   }),
 );
 
@@ -566,6 +597,254 @@ router.patch(
       });
     }
     res.json({ business: serializeBusiness(business) });
+  }),
+);
+
+router.get(
+  '/businesses/:id/deletion-preview',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+
+    const business = await Business.findById(req.params.id).lean();
+    if (!business) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+
+    const products = await Product.find({ business: business._id })
+      .select('_id imageKey cardImageKey')
+      .lean();
+    const productIds = products.map((product) => product._id);
+    const owner = business.owner
+      ? await User.findById(business.owner)
+          .select('name email role')
+          .lean()
+      : null;
+
+    const [
+      ratings,
+      visits,
+      visitCodes,
+      events,
+      coupons,
+      couponPurchases,
+      promotions,
+      snapshots,
+      requests,
+    ] = await Promise.all([
+      Rating.countDocuments({ business: business._id }),
+      Visit.countDocuments({ business: business._id }),
+      VisitCode.countDocuments({ business: business._id }),
+      BusinessEvent.countDocuments({ business: business._id }),
+      Coupon.countDocuments({ business: business._id }),
+      CouponPurchase.countDocuments({ business: business._id }),
+      Promotion.countDocuments({
+        $or: [{ business: business._id }, { product: { $in: productIds } }],
+      }),
+      RankingSnapshot.countDocuments({ 'rankings.business': business._id }),
+      BusinessRequest.countDocuments({
+        businessName: business.name,
+        status: 'approved',
+      }),
+    ]);
+
+    return res.json({
+      business: {
+        id: String(business._id),
+        name: business.name,
+        slug: business.slug,
+        owner: owner
+          ? { id: String(owner._id), name: owner.name, email: owner.email }
+          : null,
+      },
+      counts: {
+        products: products.length,
+        ratings,
+        visits,
+        visitCodes,
+        events,
+        coupons,
+        couponPurchases,
+        promotions,
+        rankingSnapshots: snapshots,
+        requests,
+        images: [
+          business.coverImageKey,
+          business.coverCardKey,
+          business.logoImageKey,
+          ...products.flatMap((product) => [
+            product.imageKey,
+            product.cardImageKey,
+          ]),
+        ].filter(Boolean).length,
+        ownerAccounts: owner ? 1 : 0,
+      },
+    });
+  }),
+);
+
+router.delete(
+  '/businesses/:id',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+
+    const business = await Business.findById(req.params.id).lean();
+    if (!business) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+    if (
+      String(req.body?.confirm || '').trim().toLowerCase() !==
+      String(business.name || '').trim().toLowerCase()
+    ) {
+      return res.status(400).json({
+        message: 'Escribe el nombre exacto del negocio para confirmar el borrado.',
+      });
+    }
+
+    const products = await Product.find({ business: business._id })
+      .select('_id imageKey cardImageKey')
+      .lean();
+    const productIds = products.map((product) => product._id);
+    const owner = business.owner
+      ? await User.findById(business.owner).select('_id email role').lean()
+      : null;
+
+    await destroyStorageImages(
+      [
+        business.coverImageKey,
+        business.coverCardKey,
+        business.logoImageKey,
+        ...products.flatMap((product) => [
+          product.imageKey,
+          product.cardImageKey,
+        ]),
+      ].filter(Boolean),
+    );
+
+    const snapshots = await RankingSnapshot.find({
+      'rankings.business': business._id,
+    })
+      .select('_id rankings')
+      .lean();
+    let snapshotsUpdated = 0;
+    let snapshotsDeleted = 0;
+    for (const snapshot of snapshots) {
+      const remaining = (snapshot.rankings || []).filter(
+        (entry) =>
+          String(entry.business) !== String(business._id) &&
+          !productIds.some(
+            (productId) => String(entry.product) === String(productId),
+          ),
+      );
+      if (!remaining.length) {
+        await RankingSnapshot.deleteOne({ _id: snapshot._id });
+        snapshotsDeleted += 1;
+        continue;
+      }
+      if (remaining.length !== (snapshot.rankings || []).length) {
+        await RankingSnapshot.updateOne(
+          { _id: snapshot._id },
+          {
+            $set: {
+              rankings: remaining.map((entry, index) => ({
+                ...entry,
+                position: index + 1,
+              })),
+            },
+          },
+        );
+        snapshotsUpdated += 1;
+      }
+    }
+
+    const favorites = [
+      `local:${business.slug}`,
+      ...productIds.map((productId) => `dish:${productId}`),
+    ];
+    const favoritesResult = await User.updateMany(
+      { favorites: { $in: favorites } },
+      { $pull: { favorites: { $in: favorites } } },
+    );
+
+    await PointTransaction.updateMany(
+      { business: business._id },
+      { $set: { business: null, rating: null } },
+    );
+
+    if (owner) {
+      await PasswordResetRequest.deleteMany({
+        $or: [{ user: owner._id }, { business: business._id }],
+      });
+    }
+    if (owner) {
+      await Promise.all([
+        UserAchievement.deleteMany({ user: owner._id }),
+        PointTransaction.deleteMany({ user: owner._id }),
+      ]);
+    }
+
+    const [
+      promotionResult,
+      purchaseResult,
+      couponResult,
+      ratingResult,
+      visitCodeResult,
+      visitResult,
+      eventResult,
+      productResult,
+    ] = await Promise.all([
+      Promotion.deleteMany({
+        $or: [{ business: business._id }, { product: { $in: productIds } }],
+      }),
+      CouponPurchase.deleteMany({ business: business._id }),
+      Coupon.deleteMany({ business: business._id }),
+      Rating.deleteMany({ business: business._id }),
+      VisitCode.deleteMany({ business: business._id }),
+      Visit.deleteMany({ business: business._id }),
+      BusinessEvent.deleteMany({ business: business._id }),
+      Product.deleteMany({ business: business._id }),
+    ]);
+
+    const requestResult = await BusinessRequest.deleteMany({
+      businessName: business.name,
+      status: 'approved',
+    });
+
+    let ownerDeleted = 0;
+    if (owner?.role === 'business') {
+      const otherBusinesses = await Business.countDocuments({
+        owner: owner._id,
+        _id: { $ne: business._id },
+      });
+      if (!otherBusinesses) {
+        const ownerResult = await User.deleteOne({ _id: owner._id });
+        ownerDeleted = ownerResult.deletedCount || 0;
+      }
+    }
+
+    await Business.deleteOne({ _id: business._id });
+
+    return res.json({
+      message: `Negocio "${business.name}" eliminado completamente.`,
+      summary: {
+        products: productResult.deletedCount || 0,
+        ratings: ratingResult.deletedCount || 0,
+        visits: visitResult.deletedCount || 0,
+        visitCodes: visitCodeResult.deletedCount || 0,
+        events: eventResult.deletedCount || 0,
+        coupons: couponResult.deletedCount || 0,
+        couponPurchases: purchaseResult.deletedCount || 0,
+        promotions: promotionResult.deletedCount || 0,
+        requests: requestResult.deletedCount || 0,
+        ownerAccounts: ownerDeleted,
+        rankingSnapshotsUpdated: snapshotsUpdated,
+        rankingSnapshotsDeleted: snapshotsDeleted,
+        usersWithFavoriteRemoved: favoritesResult.modifiedCount || 0,
+      },
+    });
   }),
 );
 
