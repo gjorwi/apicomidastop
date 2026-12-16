@@ -472,6 +472,37 @@ const PasswordResetRequestSchema = new Schema(
 PasswordResetRequestSchema.index({ user: 1, status: 1 });
 PasswordResetRequestSchema.index({ status: 1, createdAt: -1 });
 
+const SupportMessageSchema = new Schema(
+  {
+    source: {
+      type: String,
+      enum: ['client', 'business', 'visitor'],
+      default: 'visitor',
+      index: true,
+    },
+    user: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    business: { type: Schema.Types.ObjectId, ref: 'Business', default: null, index: true },
+    name: { type: String, required: true, trim: true },
+    email: { type: String, required: true, lowercase: true, trim: true },
+    subject: { type: String, required: true, trim: true, maxlength: 160 },
+    message: { type: String, required: true, trim: true, maxlength: 4000 },
+    status: {
+      type: String,
+      enum: ['pending', 'attended'],
+      default: 'pending',
+      index: true,
+    },
+    adminNote: { type: String, default: '', trim: true, maxlength: 2000 },
+    adminReply: { type: String, default: '', trim: true, maxlength: 4000 },
+    repliedAt: { type: Date, default: null },
+    attendedAt: { type: Date, default: null },
+    attendedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  },
+  { timestamps: true },
+);
+
+SupportMessageSchema.index({ status: 1, createdAt: -1 });
+
 const BusinessRequestSchema = new Schema(
   {
     businessName: { type: String, required: true, trim: true },
@@ -591,6 +622,8 @@ export const User = models.User || model('User', UserSchema);
 export const PasswordResetRequest =
   models.PasswordResetRequest ||
   model('PasswordResetRequest', PasswordResetRequestSchema);
+export const SupportMessage =
+  models.SupportMessage || model('SupportMessage', SupportMessageSchema);
 export const BusinessRequest =
   models.BusinessRequest || model('BusinessRequest', BusinessRequestSchema);
 export const RankingSnapshot =

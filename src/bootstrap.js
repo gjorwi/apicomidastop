@@ -8,6 +8,7 @@ import {
   Category,
   PasswordResetRequest,
   Rating,
+  SupportMessage,
   User,
   Visit,
 } from './models/index.js';
@@ -27,6 +28,7 @@ async function bootstrap() {
     User.syncIndexes(),
     Visit.syncIndexes(),
     PasswordResetRequest.syncIndexes(),
+    SupportMessage.syncIndexes(),
     AppConfig.syncIndexes(),
   ]);
 

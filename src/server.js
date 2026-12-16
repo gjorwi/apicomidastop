@@ -11,6 +11,7 @@ import {
   CouponPurchase,
   PasswordResetRequest,
   PointTransaction,
+  SupportMessage,
   User,
   UserAchievement,
   Visit,
@@ -89,6 +90,7 @@ app.use('/api/auth', writeLimiter, authRoutes);
 app.use('/api/ratings', writeLimiter);
 app.use('/api/businesses/:slug/scan', writeLimiter);
 app.use('/api/business-requests', writeLimiter);
+app.use('/api/support-messages', writeLimiter);
 app.use('/api/client', clientRoutes);
 app.use('/api', publicRoutes);
 app.use('/api/business', businessRoutes);
@@ -122,6 +124,7 @@ async function start() {
     UserAchievement.syncIndexes(),
     VisitCode.syncIndexes(),
     PasswordResetRequest.syncIndexes(),
+    SupportMessage.syncIndexes(),
   ]).catch((error) => {
     console.error('No se pudieron sincronizar los índices:', error.message);
   });

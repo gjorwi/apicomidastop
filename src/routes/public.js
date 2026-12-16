@@ -11,6 +11,7 @@ import {
   Promotion,
   Rating,
   RankingSnapshot,
+  SupportMessage,
   User,
   Visit,
   VisitCode,
@@ -1565,6 +1566,61 @@ router.post(
     });
 
     return res.status(201).json({ request: serializeRequest(request) });
+  }),
+);
+
+router.post(
+  '/support-messages',
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    const subject = String(req.body?.subject || '').trim().slice(0, 160);
+    const message = String(req.body?.message || '').trim().slice(0, 4000);
+    if (!subject || !message) {
+      return res.status(400).json({
+        message: 'El asunto y el mensaje son obligatorios.',
+      });
+    }
+
+    const user = req.user || null;
+    const fallbackName = String(req.body?.name || '').trim().slice(0, 120);
+    const fallbackEmail = String(req.body?.email || '')
+      .toLowerCase()
+      .trim()
+      .slice(0, 160);
+    const name = String(user?.name || fallbackName || '').trim();
+    const email = String(user?.email || fallbackEmail || '').trim().toLowerCase();
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({
+        message: 'Completa tu nombre y un correo válido.',
+      });
+    }
+
+    const source =
+      user?.role === 'business'
+        ? 'business'
+        : user?.role === 'client'
+          ? 'client'
+          : 'visitor';
+    const supportMessage = await SupportMessage.create({
+      source,
+      user: user?._id || null,
+      business: source === 'business' ? user?.business || null : null,
+      name,
+      email,
+      subject,
+      message,
+    });
+
+    return res.status(201).json({
+      message:
+        'Mensaje enviado. El equipo de soporte lo revisará y te responderá por correo.',
+      supportMessage: {
+        id: String(supportMessage._id),
+        subject: supportMessage.subject,
+        status: supportMessage.status,
+        createdAt: supportMessage.createdAt,
+      },
+    });
   }),
 );
 

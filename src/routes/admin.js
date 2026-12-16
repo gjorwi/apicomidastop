@@ -17,6 +17,7 @@ import {
   Promotion,
   RankingSnapshot,
   Rating,
+  SupportMessage,
   User,
   UserAchievement,
   Visit,
@@ -1983,6 +1984,170 @@ router.post(
     return res.json({
       message: `Correo de bienvenida enviado a ${owner.email}.`,
       sentTo: owner.email,
+    });
+  }),
+);
+
+router.get(
+  '/support-messages',
+  asyncHandler(async (req, res) => {
+    const requestedStatus = String(req.query.status || '');
+    const filter = ['pending', 'attended'].includes(requestedStatus)
+      ? { status: requestedStatus }
+      : {};
+    const messages = await SupportMessage.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(300)
+      .lean();
+    const businessIds = [
+      ...new Set(
+        messages.map((item) => item.business).filter(Boolean).map(String),
+      ),
+    ];
+    const businesses = businessIds.length
+      ? await Business.find({ _id: { $in: businessIds } })
+          .select('name slug')
+          .lean()
+      : [];
+    const businessMap = new Map(
+      businesses.map((business) => [String(business._id), business]),
+    );
+
+    return res.json({
+      messages: messages.map((item) => {
+        const business = item.business
+          ? businessMap.get(String(item.business)) || null
+          : null;
+        return {
+          id: String(item._id),
+          source: item.source || 'visitor',
+          name: item.name || '',
+          email: item.email || '',
+          subject: item.subject || '',
+          message: item.message || '',
+          status: item.status || 'pending',
+          adminNote: item.adminNote || '',
+          adminReply: item.adminReply || '',
+          repliedAt: item.repliedAt || null,
+          attendedAt: item.attendedAt || null,
+          createdAt: item.createdAt || null,
+          business: business
+            ? {
+                id: String(business._id),
+                name: business.name || '',
+                slug: business.slug || '',
+              }
+            : null,
+        };
+      }),
+    });
+  }),
+);
+
+router.patch(
+  '/support-messages/:id',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Mensaje no encontrado.' });
+    }
+    const supportMessage = await SupportMessage.findById(req.params.id);
+    if (!supportMessage) {
+      return res.status(404).json({ message: 'Mensaje no encontrado.' });
+    }
+
+    if (req.body.adminNote !== undefined) {
+      supportMessage.adminNote = String(req.body.adminNote || '')
+        .trim()
+        .slice(0, 2000);
+    }
+    if (req.body.status !== undefined) {
+      if (!['pending', 'attended'].includes(req.body.status)) {
+        return res.status(400).json({
+          message: 'Estado de mensaje no válido.',
+        });
+      }
+      supportMessage.status = req.body.status;
+      if (req.body.status === 'attended') {
+        supportMessage.attendedAt = new Date();
+        supportMessage.attendedBy = req.user._id;
+      } else {
+        supportMessage.attendedAt = null;
+        supportMessage.attendedBy = null;
+      }
+    }
+    await supportMessage.save();
+
+    return res.json({
+      message: 'Mensaje actualizado.',
+      supportMessage: {
+        id: String(supportMessage._id),
+        status: supportMessage.status,
+        adminNote: supportMessage.adminNote || '',
+        attendedAt: supportMessage.attendedAt || null,
+      },
+    });
+  }),
+);
+
+router.post(
+  '/support-messages/:id/reply',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Mensaje no encontrado.' });
+    }
+    const supportMessage = await SupportMessage.findById(req.params.id);
+    if (!supportMessage) {
+      return res.status(404).json({ message: 'Mensaje no encontrado.' });
+    }
+    const reply = String(req.body?.message || '').trim().slice(0, 4000);
+    if (!reply) {
+      return res.status(400).json({
+        message: 'Escribe la respuesta que deseas enviar.',
+      });
+    }
+    if (!isMailConfigured()) {
+      return res.status(503).json({
+        message:
+          'El envío de correos no está configurado. Agrega SMTP_HOST, SMTP_USER y SMTP_PASS en la API.',
+      });
+    }
+
+    try {
+      await sendMail({
+        to: supportMessage.email,
+        subject: `Re: ${supportMessage.subject} · Soporte comidasTop`,
+        text: [
+          `Hola ${supportMessage.name || 'equipo'}:`,
+          '',
+          reply,
+          '',
+          'Equipo comidasTop',
+        ].join('\n'),
+      });
+    } catch (mailError) {
+      console.error('No se pudo enviar la respuesta de soporte:', mailError);
+      return res.status(502).json({
+        message:
+          'No se pudo enviar el correo. Revisa la configuración de correo de la API e intenta de nuevo.',
+      });
+    }
+
+    supportMessage.adminReply = reply;
+    supportMessage.repliedAt = new Date();
+    supportMessage.status = 'attended';
+    supportMessage.attendedAt = new Date();
+    supportMessage.attendedBy = req.user._id;
+    await supportMessage.save();
+
+    return res.json({
+      message: `Respuesta enviada a ${supportMessage.email}.`,
+      supportMessage: {
+        id: String(supportMessage._id),
+        status: supportMessage.status,
+        adminReply: supportMessage.adminReply,
+        repliedAt: supportMessage.repliedAt,
+        attendedAt: supportMessage.attendedAt,
+      },
     });
   }),
 );
