@@ -43,6 +43,8 @@ import {
   uploadImageVariants,
 } from '../utils/storage.js';
 import { ACHIEVEMENT_CODES } from '../utils/achievement-catalog.js';
+import { decryptPassword, encryptPassword } from '../utils/credentials.js';
+import { isMailConfigured, sendMail } from '../utils/mailer.js';
 import { getResetCounts, resetPlatformData } from '../utils/reset.js';
 import {
   MAX_DAILY_RATING_POINTS,
@@ -311,6 +313,7 @@ router.patch(
             ? request.categoryKeys
             : [request.categoryKey].filter(Boolean),
         categoryOther: request.categoryOther || '',
+        ownerCedula: request.cedula || '',
         municipality: request.municipality || '',
         parish: request.parish || '',
         sector: request.sector || '',
@@ -338,6 +341,8 @@ router.patch(
       const user = await User.create({
         name: request.ownerName,
         email: requestEmail,
+        cedula: request.cedula || '',
+        credentialPasswordEnc: encryptPassword(temporaryPassword),
         passwordHash: await bcrypt.hash(temporaryPassword, 10),
         role: 'business',
         status: 'active',
@@ -376,7 +381,7 @@ router.get(
         Rating.find({}).lean(),
         BusinessRequest.find({ status: 'approved' })
           .select(
-            'businessName ownerName email phone whatsapp categoryKey categoryKeys categoryOther zone municipality parish sector address location hasDelivery description hours terms notes createdAt reviewedAt reviewedBy',
+            'businessName ownerName cedula email phone whatsapp categoryKey categoryKeys categoryOther zone municipality parish sector address location hasDelivery description hours terms notes createdAt reviewedAt reviewedBy',
           )
           .sort({ createdAt: -1 })
           .lean(),
@@ -393,7 +398,7 @@ router.get(
     ];
     const owners = ownerIds.length
       ? await User.find({ _id: { $in: ownerIds } })
-          .select('name email status lastLoginAt createdAt')
+          .select('name email cedula status lastLoginAt createdAt')
           .lean()
       : [];
     const ownerMap = new Map(
@@ -446,6 +451,7 @@ router.get(
         ? {
             id: String(request._id),
             ownerName: request.ownerName || '',
+            cedula: request.cedula || '',
             email: request.email || '',
             phone: request.phone || '',
             whatsapp: request.whatsapp || '',
@@ -488,6 +494,7 @@ router.get(
               id: String(owner._id),
               name: owner.name || '',
               email: owner.email || '',
+              cedula: owner.cedula || business.ownerCedula || '',
               status: owner.status || '',
               lastLoginAt: owner.lastLoginAt || null,
               createdAt: owner.createdAt || null,
@@ -543,6 +550,14 @@ router.patch(
         message: 'Tipo de establecimiento no válido.',
       });
     }
+    if (
+      req.body.hasDelivery !== undefined &&
+      typeof req.body.hasDelivery !== 'boolean'
+    ) {
+      return res.status(400).json({
+        message: 'Opción de delivery no válida.',
+      });
+    }
     if (req.body.featuredAd !== undefined) {
       const featuredAd = req.body.featuredAd || {};
       if (
@@ -569,17 +584,16 @@ router.patch(
       'premiumUntil',
       'recognition',
       'hasPhysicalLocation',
+      'hasDelivery',
     ];
     for (const key of allowed) {
       if (req.body[key] !== undefined) business[key] = req.body[key];
     }
-    if (req.body.hasPhysicalLocation !== undefined) {
-      business.validationMode = req.body.hasPhysicalLocation
-        ? 'gps'
-        : 'delivery_code';
-      if (!req.body.hasPhysicalLocation) {
-        business.hasDelivery = true;
-      }
+    if (business.hasPhysicalLocation === false) {
+      business.hasDelivery = true;
+      business.validationMode = 'delivery_code';
+    } else if (req.body.hasPhysicalLocation !== undefined) {
+      business.validationMode = 'gps';
     }
     if (req.body.featuredAd !== undefined) {
       const featuredAd = req.body.featuredAd || {};
@@ -1505,7 +1519,7 @@ router.get(
     const userIds = [...new Set(requests.map((request) => String(request.user)))];
     const users = userIds.length
       ? await User.find({ _id: { $in: userIds } })
-          .select('name email role status business')
+          .select('name email cedula role status business')
           .lean()
       : [];
     const userMap = new Map(
@@ -1538,6 +1552,7 @@ router.get(
           id: String(request._id),
           status: request.status,
           email: request.email || user?.email || '',
+          cedula: request.cedula || user?.cedula || '',
           createdAt: request.createdAt,
           resolvedAt: request.resolvedAt || null,
           user: user
@@ -1545,6 +1560,7 @@ router.get(
                 id: String(user._id),
                 name: user.name || '',
                 email: user.email || request.email || '',
+                cedula: request.cedula || user.cedula || '',
                 role: user.role || '',
                 status: user.status || '',
                 businessName: business?.name || '',
@@ -1612,6 +1628,7 @@ router.post(
     const password =
       providedPassword || randomBytes(6).toString('base64url');
     user.passwordHash = await bcrypt.hash(password, 10);
+    user.credentialPasswordEnc = encryptPassword(password);
     await user.save();
     await PasswordResetRequest.updateMany(
       { user: user._id, status: 'pending' },
@@ -1631,6 +1648,127 @@ router.post(
         email: user.email,
         password,
       },
+    });
+  }),
+);
+
+router.post(
+  '/users/:id/send-password',
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(req.params.id).select(
+      '+credentialPasswordEnc',
+    );
+    if (!user) {
+      return res.status(404).json({ message: 'Usuario no encontrado.' });
+    }
+    if (!user.email) {
+      return res.status(400).json({
+        message: 'El usuario no tiene un correo registrado.',
+      });
+    }
+
+    const password = decryptPassword(user.credentialPasswordEnc);
+    if (!password) {
+      return res.status(400).json({
+        message:
+          'No hay una contraseña temporal guardada para este usuario. Resetea la contraseña primero.',
+      });
+    }
+    if (!isMailConfigured()) {
+      return res.status(503).json({
+        message:
+          'El envío de correos no está configurado. Agrega SMTP_HOST, SMTP_USER y SMTP_PASS en la API.',
+      });
+    }
+
+    const business = user.business
+      ? await Business.findById(user.business).select('name').lean()
+      : null;
+    const businessLabel = business?.name ? ` de ${business.name}` : '';
+    try {
+      await sendMail({
+        to: user.email,
+        subject: `Acceso a tu panel${businessLabel} · comidasTop`,
+        text: [
+          `Hola${user.name ? ` ${user.name}` : ''},`,
+          '',
+          `Estas son tus credenciales de acceso al panel${businessLabel} en comidasTop:`,
+          '',
+          `Correo: ${user.email}`,
+          `Contraseña: ${password}`,
+          '',
+          'Si no solicitaste este acceso, ignora este mensaje y contacta a soporte.',
+          '',
+          'comidasTop',
+        ].join('\n'),
+      });
+    } catch (mailError) {
+      console.error('No se pudo enviar la contraseña por correo:', mailError);
+      return res.status(502).json({
+        message:
+          'No se pudo enviar el correo. Revisa la configuración de correo de la API e intenta de nuevo.',
+      });
+    }
+
+    return res.json({
+      message: `Contraseña enviada a ${user.email}.`,
+      sentTo: user.email,
+    });
+  }),
+);
+
+router.post(
+  '/businesses/:id/send-email',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+    const business = await Business.findById(req.params.id).lean();
+    if (!business) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+    const owner = business.owner
+      ? await User.findById(business.owner).select('name email').lean()
+      : null;
+    if (!owner?.email) {
+      return res.status(400).json({
+        message: 'El negocio no tiene un correo de propietario registrado.',
+      });
+    }
+
+    const subject =
+      String(req.body?.subject || '').trim().slice(0, 200) ||
+      `Datos pendientes para verificar ${business.name} en comidasTop`;
+    const message = String(req.body?.message || '').trim().slice(0, 8000);
+    if (!message) {
+      return res.status(400).json({
+        message: 'Escribe el mensaje que deseas enviar al negocio.',
+      });
+    }
+    if (!isMailConfigured()) {
+      return res.status(503).json({
+        message:
+          'El envío de correos no está configurado. Agrega SMTP_HOST, SMTP_USER y SMTP_PASS en la API.',
+      });
+    }
+
+    try {
+      await sendMail({
+        to: owner.email,
+        subject,
+        text: message,
+      });
+    } catch (mailError) {
+      console.error('No se pudo enviar el correo al negocio:', mailError);
+      return res.status(502).json({
+        message:
+          'No se pudo enviar el correo. Revisa la configuración de correo de la API e intenta de nuevo.',
+      });
+    }
+
+    return res.json({
+      message: `Correo enviado a ${owner.email}.`,
+      sentTo: owner.email,
     });
   }),
 );

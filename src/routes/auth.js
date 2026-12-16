@@ -6,6 +6,7 @@ import { requireAuth, requireRole, signToken } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { awardWelcomePoints, evaluateAchievements } from '../utils/loyalty.js';
 import { serializeUser } from '../utils/serializers.js';
+import { isValidCedula, normalizeCedula } from '../utils/identity.js';
 
 const router = Router();
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || undefined);
@@ -65,8 +66,12 @@ router.post(
   '/password-reset-requests',
   asyncHandler(async (req, res) => {
     const email = String(req.body?.email || '').toLowerCase().trim();
+    const cedula = normalizeCedula(req.body?.cedula);
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ message: 'Escribe un correo válido.' });
+    }
+    if (!isValidCedula(cedula)) {
+      return res.status(400).json({ message: 'Escribe una cédula válida.' });
     }
 
     const genericMessage =
@@ -75,15 +80,24 @@ router.post(
     if (!user) {
       return res.status(201).json({ message: genericMessage });
     }
+    if (user.cedula && user.cedula !== cedula) {
+      return res.status(201).json({ message: genericMessage });
+    }
 
     const pending = await PasswordResetRequest.findOne({
       user: user._id,
       status: 'pending',
-    }).lean();
-    if (!pending) {
+    });
+    if (pending) {
+      if (pending.cedula !== cedula) {
+        pending.cedula = cedula;
+        await pending.save();
+      }
+    } else {
       await PasswordResetRequest.create({
         user: user._id,
         email,
+        cedula,
         business: user.business || null,
       });
     }
@@ -293,6 +307,7 @@ router.post(
     }
 
     req.user.passwordHash = await bcrypt.hash(password, 10);
+    req.user.credentialPasswordEnc = null;
     await req.user.save();
 
     return res.json({ message: 'Contraseña actualizada correctamente.' });

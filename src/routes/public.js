@@ -38,6 +38,7 @@ import {
   getPreviousPeriod,
 } from '../utils/scoring.js';
 import { categoryKeysFromBusiness, normalizeCategoryKeys } from '../utils/categories.js';
+import { isValidCedula, normalizeCedula } from '../utils/identity.js';
 import {
   serializeBusiness,
   serializeCategory,
@@ -549,8 +550,12 @@ router.post(
       return res.status(404).json({ message: 'Establecimiento no encontrado.' });
     }
 
-    const validationMode =
-      business.validationMode === 'delivery_code' ? 'delivery_code' : 'gps';
+    const supportsGps = business.hasPhysicalLocation !== false;
+    const supportsDeliveryCode =
+      business.hasDelivery === true || business.validationMode === 'delivery_code';
+    const useDeliveryCode =
+      supportsDeliveryCode && (Boolean(code) || !supportsGps);
+    const validationMode = useDeliveryCode ? 'delivery_code' : 'gps';
     const now = new Date();
     const scanRadiusMeters = settings.scanRadiusMeters;
     let distance = null;
@@ -1413,6 +1418,7 @@ router.post(
     const {
       businessName,
       ownerName,
+      cedula,
       email,
       phone,
       whatsapp,
@@ -1472,6 +1478,11 @@ router.post(
         message: 'Escribe el tipo de negocio en la opción "Otro".',
       });
     }
+    if (!isValidCedula(cedula)) {
+      return res.status(400).json({
+        message: 'Escribe una cédula válida del responsable.',
+      });
+    }
     const realCategoryKeys = requestedCategoryKeys.filter(
       (key) => key !== 'otro',
     );
@@ -1526,6 +1537,7 @@ router.post(
     const request = await BusinessRequest.create({
       businessName: String(businessName).trim(),
       ownerName: String(ownerName).trim(),
+      cedula: normalizeCedula(cedula),
       email: String(email).toLowerCase().trim(),
       phone: String(phone).trim(),
       whatsapp: String(whatsapp).trim(),
@@ -1630,7 +1642,7 @@ router.get(
     const business = await Business.findOne({
       _id: visitCode.business,
       status: 'approved',
-      validationMode: 'delivery_code',
+      $or: [{ validationMode: 'delivery_code' }, { hasDelivery: true }],
     })
       .select('slug name')
       .lean();

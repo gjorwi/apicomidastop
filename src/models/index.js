@@ -28,6 +28,7 @@ const BusinessSchema = new Schema(
     hours: { type: String, default: '' },
     emoji: { type: String, default: '🍽️' },
     categoryOther: { type: String, default: '', trim: true },
+    ownerCedula: { type: String, default: '', trim: true },
     municipality: { type: String, default: '', trim: true },
     parish: { type: String, default: '', trim: true },
     sector: { type: String, default: '', trim: true },
@@ -420,6 +421,8 @@ const UserSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    cedula: { type: String, default: '', trim: true },
+    credentialPasswordEnc: { type: String, default: '', select: false },
     passwordHash: { type: String, default: '' },
     googleId: { type: String, unique: true, sparse: true },
     avatar: { type: String, default: '' },
@@ -451,6 +454,7 @@ const PasswordResetRequestSchema = new Schema(
   {
     user: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     email: { type: String, required: true, lowercase: true, trim: true },
+    cedula: { type: String, default: '', trim: true },
     business: { type: Schema.Types.ObjectId, ref: 'Business', default: null, index: true },
     status: {
       type: String,
@@ -471,6 +475,7 @@ const BusinessRequestSchema = new Schema(
   {
     businessName: { type: String, required: true, trim: true },
     ownerName: { type: String, required: true, trim: true },
+    cedula: { type: String, default: '', trim: true },
     email: { type: String, required: true, lowercase: true, trim: true },
     phone: { type: String, required: true, trim: true },
     whatsapp: { type: String, required: true, trim: true },

@@ -27,6 +27,7 @@ import { validatePricesInput } from '../utils/prices.js';
 import {
   normalizeCategoryKeys,
 } from '../utils/categories.js';
+import { isValidCedula, normalizeCedula } from '../utils/identity.js';
 import {
   createVisitCode,
   serializeVisitCode,
@@ -199,10 +200,13 @@ router.get(
 router.post(
   '/me/visit-codes',
   asyncHandler(async (req, res) => {
-    if (req.business.validationMode !== 'delivery_code') {
+    if (
+      req.business.hasDelivery !== true &&
+      req.business.validationMode !== 'delivery_code'
+    ) {
       return res.status(409).json({
         message:
-          'La validación por código no está activa para este negocio. El administrador debe activarla.',
+          'La validación por código de entrega no está activa para este negocio. Activa el delivery en tu perfil para poder generar códigos.',
       });
     }
 
@@ -448,6 +452,17 @@ router.put(
         nextCategoryKeys.includes(requestedPrimary)
           ? requestedPrimary
           : nextCategoryKeys.find((key) => key !== 'otro') || 'otro';
+    }
+    if (req.body.ownerCedula !== undefined) {
+      if (!isValidCedula(req.body.ownerCedula)) {
+        return res.status(400).json({
+          message: 'Escribe una cédula válida del responsable.',
+        });
+      }
+      const ownerCedula = normalizeCedula(req.body.ownerCedula);
+      req.business.ownerCedula = ownerCedula;
+      req.user.cedula = ownerCedula;
+      await req.user.save();
     }
     for (const key of allowed) {
       if (req.body[key] !== undefined) req.business[key] = req.body[key];
