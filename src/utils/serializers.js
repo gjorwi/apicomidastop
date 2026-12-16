@@ -86,6 +86,7 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
     validationMode:
       business.validationMode === 'delivery_code' ? 'delivery_code' : 'gps',
     status: business.status,
+    lastOwnerChangeAt: business.lastOwnerChangeAt || null,
     premiumPlan: business.premiumPlan,
     premiumUntil: business.premiumUntil,
     score: metrics.score ?? null,

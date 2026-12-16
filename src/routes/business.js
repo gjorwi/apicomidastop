@@ -90,6 +90,13 @@ async function loadBusiness(req, res, next) {
   return next();
 }
 
+async function touchBusinessChange(businessId) {
+  await Business.updateOne(
+    { _id: businessId },
+    { $set: { lastOwnerChangeAt: new Date() } },
+  );
+}
+
 router.use(requireAuth, requireRole('business'), asyncHandler(loadBusiness));
 
 async function businessBundle(business) {
@@ -230,6 +237,7 @@ router.post(
       validityHours: req.body?.validityHours,
       maxUses: req.body?.maxUses,
     });
+    await touchBusinessChange(req.business._id);
 
     res.status(201).json({ code: serializeVisitCode(code) });
   }),
@@ -259,6 +267,7 @@ router.patch(
     if (!code) {
       return res.status(404).json({ message: 'Código activo no encontrado.' });
     }
+    await touchBusinessChange(req.business._id);
 
     res.json({ code: serializeVisitCode(code) });
   }),
@@ -464,6 +473,7 @@ router.put(
       req.user.cedula = ownerCedula;
       await req.user.save();
     }
+    req.business.lastOwnerChangeAt = new Date();
     for (const key of allowed) {
       if (req.body[key] !== undefined) req.business[key] = req.body[key];
     }
@@ -481,6 +491,7 @@ router.patch(
   '/me/status',
   asyncHandler(async (req, res) => {
     req.business.isOpen = Boolean(req.body.isOpen);
+    req.business.lastOwnerChangeAt = new Date();
     await req.business.save();
     res.json({ business: serializeBusiness(req.business) });
   }),
@@ -593,6 +604,7 @@ router.post(
       isAvailable: req.body.isAvailable ?? true,
       isActive,
     });
+    await touchBusinessChange(req.business._id);
     res.status(201).json({
       product: serializeProduct(product, req.business, {}),
     });
@@ -697,6 +709,7 @@ router.put(
       product.subcategories = normalizeSubcategories(req.body.subcategories);
     }
     await product.save();
+    await touchBusinessChange(req.business._id);
     res.json({
       product: serializeProduct(product, req.business, {}),
     });
@@ -714,6 +727,7 @@ router.delete(
     if (!product) {
       return res.status(404).json({ message: 'Plato no encontrado.' });
     }
+    await touchBusinessChange(req.business._id);
     res.json({ ok: true });
   }),
 );
@@ -839,6 +853,7 @@ router.post(
         : 'active',
       createdBy: req.user._id,
     });
+    await touchBusinessChange(req.business._id);
 
     return res.status(201).json({
       coupon: serializeBusinessCoupon(coupon, await couponStats(coupon._id)),
@@ -901,6 +916,7 @@ router.put(
     if (availableUntil !== undefined) coupon.availableUntil = availableUntil;
 
     await coupon.save();
+    await touchBusinessChange(req.business._id);
     return res.json({
       coupon: serializeBusinessCoupon(coupon, await couponStats(coupon._id)),
     });

@@ -82,6 +82,7 @@ const BusinessSchema = new Schema(
       period: { type: String, default: null },
       status: { type: String, default: null },
     },
+    lastOwnerChangeAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

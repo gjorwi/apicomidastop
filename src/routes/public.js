@@ -1110,6 +1110,12 @@ router.post(
         .status(400)
         .json({ message: 'La puntuación debe ser un entero entre 1 y 5.' });
     }
+    if (numericScore <= 2 && !comment) {
+      return res.status(400).json({
+        message:
+          'Para puntuar con 1 o 2 estrellas debes escribir un comentario explicando qué se debe corregir.',
+      });
+    }
 
     const product = await Product.findById(productId).lean();
     if (!product || product.isActive === false) {

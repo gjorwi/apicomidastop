@@ -488,6 +488,7 @@ router.get(
           business,
           metrics,
           categoryMap.get(business.categoryKey),
+          { withLogo: true },
         ),
         owner: owner
           ? {
@@ -512,6 +513,143 @@ router.get(
     });
 
     res.json({ businesses: items });
+  }),
+);
+
+router.get(
+  '/businesses/:id',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+
+    const business = await Business.findById(req.params.id).lean();
+    if (!business) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+
+    const [categories, products, ratings, owner] = await Promise.all([
+      Category.find({}).sort({ order: 1, name: 1 }).lean(),
+      Product.find({ business: business._id }).sort({ name: 1 }).lean(),
+      Rating.find({ business: business._id }).lean(),
+      business.owner
+        ? User.findById(business.owner)
+            .select('name email cedula status lastLoginAt createdAt')
+            .lean()
+        : null,
+    ]);
+    const categoryMap = new Map(
+      categories.map((category) => [category.key, category]),
+    );
+    const metrics = computeBusinessMetrics({
+      business,
+      products,
+      ratings,
+      categories,
+    });
+    const ratingsByProduct = new Map();
+    for (const rating of ratings) {
+      const key = String(rating.product);
+      if (!ratingsByProduct.has(key)) ratingsByProduct.set(key, []);
+      ratingsByProduct.get(key).push(rating);
+    }
+    const serializedProducts = products.map((product) =>
+      serializeProduct(
+        product,
+        business,
+        computeProductMetrics(
+          product,
+          ratingsByProduct.get(String(product._id)) || [],
+          categoryMap.get(product.categoryKey)?.average ?? 4.2,
+        ),
+      ),
+    );
+
+    let request = null;
+    if (owner?.email) {
+      request = await BusinessRequest.findOne({
+        email: owner.email,
+        businessName: business.name,
+        status: 'approved',
+      })
+        .sort({ reviewedAt: -1 })
+        .lean();
+      if (!request) {
+        request = await BusinessRequest.findOne({
+          email: owner.email,
+          status: 'approved',
+        })
+          .sort({ reviewedAt: -1 })
+          .lean();
+      }
+    }
+
+    const images = [
+      business.coverImageUrl || business.coverImage
+        ? {
+            kind: 'cover',
+            label: 'Portada',
+            url: business.coverImageUrl || business.coverImage,
+          }
+        : null,
+      business.logoImageUrl || business.logoImage
+        ? {
+            kind: 'logo',
+            label: 'Logo',
+            url: business.logoImageUrl || business.logoImage,
+          }
+        : null,
+      ...serializedProducts
+        .filter((product) => product.imageUrl || product.cardImageUrl || product.image)
+        .map((product) => ({
+          kind: 'product',
+          label: product.name,
+          productId: product.id,
+          url: product.imageUrl || product.cardImageUrl || product.image,
+        })),
+    ].filter(Boolean);
+
+    return res.json({
+      business: {
+        ...serializeBusiness(
+          business,
+          metrics,
+          categoryMap.get(business.categoryKey),
+          { withCover: true, withLogo: true },
+        ),
+        owner: owner
+          ? {
+              id: String(owner._id),
+              name: owner.name || '',
+              email: owner.email || '',
+              cedula: owner.cedula || business.ownerCedula || '',
+              status: owner.status || '',
+              lastLoginAt: owner.lastLoginAt || null,
+              createdAt: owner.createdAt || null,
+            }
+          : null,
+        request: request ? serializeRequest(request) : null,
+      },
+      products: serializedProducts,
+      images,
+      categories: categories.map(serializeCategory),
+      activity: {
+        hasOwnerLogin: Boolean(owner?.lastLoginAt),
+        ownerLastLoginAt: owner?.lastLoginAt || null,
+        hasOwnerChanges: Boolean(business.lastOwnerChangeAt),
+        lastOwnerChangeAt: business.lastOwnerChangeAt || null,
+        createdAt: business.createdAt || null,
+        updatedAt: business.updatedAt || null,
+      },
+      metrics: {
+        score: metrics.score,
+        ratingsCount: metrics.ratingsCount,
+        ratedProducts: metrics.ratedProducts,
+        activeProducts: metrics.activeProducts,
+        availableProducts: metrics.availableProducts,
+        categories: metrics.categories,
+      },
+    });
   }),
 );
 
@@ -1768,6 +1906,82 @@ router.post(
 
     return res.json({
       message: `Correo enviado a ${owner.email}.`,
+      sentTo: owner.email,
+    });
+  }),
+);
+
+router.post(
+  '/businesses/:id/send-welcome',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+    const business = await Business.findById(req.params.id).lean();
+    if (!business) {
+      return res.status(404).json({ message: 'Negocio no encontrado.' });
+    }
+    const owner = business.owner
+      ? await User.findById(business.owner).select(
+          '+credentialPasswordEnc name email',
+        )
+      : null;
+    if (!owner?.email) {
+      return res.status(400).json({
+        message: 'El negocio no tiene un correo de propietario registrado.',
+      });
+    }
+    if (!isMailConfigured()) {
+      return res.status(503).json({
+        message:
+          'El envío de correos no está configurado. Agrega SMTP_HOST, SMTP_USER y SMTP_PASS en la API.',
+      });
+    }
+
+    const password = decryptPassword(owner.credentialPasswordEnc);
+    const lines = [
+      `Hola ${owner.name || 'equipo'}:`,
+      '',
+      `¡Bienvenido a comidasTop! Tu negocio ${business.name} ya está registrado en la plataforma.`,
+      '',
+      'Tus credenciales de acceso son:',
+      `Correo: ${owner.email}`,
+      ...(password ? [`Contraseña: ${password}`] : []),
+      ...(!password
+        ? ['Usa las credenciales temporales que te enviamos anteriormente.']
+        : []),
+      '',
+      'Ingresa a tu panel de administración aquí:',
+      'https://negocio.comidastop.app',
+      '',
+      'Desde tu panel podrás:',
+      '• Cambiar los datos de tu negocio: descripción, dirección, teléfono, horario, logo, portada, categorías y opciones de delivery.',
+      '• Agregar y modificar los platos de tu menú, con precios, fotos, disponibilidad y categorías.',
+      '• Activar el estado "Abierto" cuando el negocio esté atendiendo. Esto es muy importante para que los clientes en la plataforma sepan que estás disponible.',
+      '• Gestionar cupones: crea promociones con puntos, define descuentos, stock, vigencia y límites por cliente. Los clientes adquieren los cupones con los puntos que ganan al puntuar y luego los canjean en tu negocio. La finalidad es atraer más clientes, premiar su visita y fomentar que vuelvan; tú recibes clientes con intención de compra y los clientes obtienen beneficios reales.',
+      '',
+      'También puedes usar la sección de Soporte si tienes dudas.',
+      '',
+      'Gracias por formar parte de comidasTop.',
+      'Equipo comidasTop',
+    ];
+
+    try {
+      await sendMail({
+        to: owner.email,
+        subject: `Bienvenido a comidasTop · Panel de ${business.name}`,
+        text: lines.join('\n'),
+      });
+    } catch (mailError) {
+      console.error('No se pudo enviar el correo de bienvenida:', mailError);
+      return res.status(502).json({
+        message:
+          'No se pudo enviar el correo. Revisa la configuración de correo de la API e intenta de nuevo.',
+      });
+    }
+
+    return res.json({
+      message: `Correo de bienvenida enviado a ${owner.email}.`,
       sentTo: owner.email,
     });
   }),
