@@ -28,6 +28,7 @@ import {
   normalizeCategoryKeys,
 } from '../utils/categories.js';
 import { isValidCedula, normalizeCedula } from '../utils/identity.js';
+import { normalizePaymentMethods } from '../utils/payment-methods.js';
 import {
   createVisitCode,
   serializeVisitCode,
@@ -472,6 +473,11 @@ router.put(
       req.business.ownerCedula = ownerCedula;
       req.user.cedula = ownerCedula;
       await req.user.save();
+    }
+    if (req.body.paymentMethods !== undefined) {
+      req.business.paymentMethods = normalizePaymentMethods(
+        req.body.paymentMethods,
+      );
     }
     req.business.lastOwnerChangeAt = new Date();
     for (const key of allowed) {

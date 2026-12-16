@@ -46,6 +46,7 @@ import {
 import { ACHIEVEMENT_CODES } from '../utils/achievement-catalog.js';
 import { decryptPassword, encryptPassword } from '../utils/credentials.js';
 import { isMailConfigured, sendMail } from '../utils/mailer.js';
+import { normalizePaymentMethods } from '../utils/payment-methods.js';
 import { getResetCounts, resetPlatformData } from '../utils/reset.js';
 import {
   MAX_DAILY_RATING_POINTS,
@@ -322,6 +323,7 @@ router.patch(
         hasDelivery: hasPhysicalLocation
           ? Boolean(request.hasDelivery)
           : true,
+        paymentMethods: normalizePaymentMethods(request.paymentMethods),
         validationMode: hasPhysicalLocation ? 'gps' : 'delivery_code',
         ...coverFields,
         location: {
@@ -382,7 +384,7 @@ router.get(
         Rating.find({}).lean(),
         BusinessRequest.find({ status: 'approved' })
           .select(
-            'businessName ownerName cedula email phone whatsapp categoryKey categoryKeys categoryOther zone municipality parish sector address location hasDelivery description hours terms notes createdAt reviewedAt reviewedBy',
+            'businessName ownerName cedula email phone whatsapp categoryKey categoryKeys categoryOther zone municipality parish sector address location hasDelivery paymentMethods description hours terms notes createdAt reviewedAt reviewedBy',
           )
           .sort({ createdAt: -1 })
           .lean(),
@@ -471,6 +473,9 @@ router.get(
             address: request.address || '',
             location: request.location || null,
             hasDelivery: Boolean(request.hasDelivery),
+            paymentMethods: Array.isArray(request.paymentMethods)
+              ? request.paymentMethods
+              : [],
             description: request.description || '',
             hours: request.hours || '',
             termsAcceptedAt: request.terms?.acceptedAt || null,

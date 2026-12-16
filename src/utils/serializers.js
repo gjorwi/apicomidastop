@@ -62,6 +62,9 @@ export function serializeBusiness(business, metrics = {}, category = null, optio
         },
     hasPhysicalLocation: business.hasPhysicalLocation !== false,
     hasDelivery: Boolean(business.hasDelivery),
+    paymentMethods: Array.isArray(business.paymentMethods)
+      ? business.paymentMethods
+      : [],
     deliveryShortFee: business.deliveryShortFee ?? null,
     deliveryLongFee: business.deliveryLongFee ?? null,
     freeDeliveryFrom: business.freeDeliveryFrom ?? null,
@@ -228,6 +231,9 @@ export function serializeRequest(request, options = {}) {
     },
     hasPhysicalLocation: request.hasPhysicalLocation !== false,
     hasDelivery: Boolean(request.hasDelivery),
+    paymentMethods: Array.isArray(request.paymentMethods)
+      ? request.paymentMethods
+      : [],
     ...(options.withCover ? { coverImage: request.coverImage || '' } : {}),
     termsAcceptedAt: request.terms?.acceptedAt || null,
     termsVersion: request.terms?.version || '',

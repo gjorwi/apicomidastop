@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { PAYMENT_METHODS } from '../utils/payment-methods.js';
 
 const { Schema, model, models } = mongoose;
 
@@ -34,6 +35,10 @@ const BusinessSchema = new Schema(
     sector: { type: String, default: '', trim: true },
     hasPhysicalLocation: { type: Boolean, default: true, index: true },
     hasDelivery: { type: Boolean, default: false },
+    paymentMethods: {
+      type: [{ type: String, enum: PAYMENT_METHODS }],
+      default: [],
+    },
     deliveryShortFee: { type: Number, default: null, min: 0 },
     deliveryLongFee: { type: Number, default: null, min: 0 },
     freeDeliveryFrom: { type: Number, default: null, min: 0 },
@@ -525,6 +530,10 @@ const BusinessRequestSchema = new Schema(
     },
     hasPhysicalLocation: { type: Boolean, default: true },
     hasDelivery: { type: Boolean, default: false },
+    paymentMethods: {
+      type: [{ type: String, enum: PAYMENT_METHODS }],
+      default: [],
+    },
     coverImage: { type: String, default: '' },
     terms: {
       acceptedAt: { type: Date, default: null },

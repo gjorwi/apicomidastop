@@ -40,6 +40,7 @@ import {
 } from '../utils/scoring.js';
 import { categoryKeysFromBusiness, normalizeCategoryKeys } from '../utils/categories.js';
 import { isValidCedula, normalizeCedula } from '../utils/identity.js';
+import { normalizePaymentMethods } from '../utils/payment-methods.js';
 import {
   serializeBusiness,
   serializeCategory,
@@ -1439,6 +1440,7 @@ router.post(
       location,
       hasPhysicalLocation,
       hasDelivery,
+      paymentMethods,
       coverImage,
       termsAccepted,
       description,
@@ -1559,6 +1561,7 @@ router.post(
       location: { lat, lng },
       hasPhysicalLocation,
       hasDelivery: hasPhysicalLocation ? hasDelivery : true,
+      paymentMethods: normalizePaymentMethods(paymentMethods),
       coverImage,
       description: String(description || '').trim(),
       hours: String(hours || '').trim(),
