@@ -65,6 +65,24 @@ const router = Router();
 
 router.use(requireAuth, requireRole('admin'));
 
+router.use((req, res, next) => {
+  const isSupervisor =
+    req.user?.role === 'admin' &&
+    (req.user.adminRole || 'admin') === 'supervisor';
+  if (!isSupervisor) return next();
+
+  const isReadOnly =
+    req.method === 'GET' ||
+    req.method === 'HEAD' ||
+    (req.method === 'POST' && req.path === '/storage/check');
+  if (isReadOnly) return next();
+
+  return res.status(403).json({
+    message:
+      'Tu rol de supervisor es de solo lectura. No puedes modificar ni eliminar datos.',
+  });
+});
+
 function slugify(value) {
   return String(value)
     .normalize('NFD')
@@ -1613,6 +1631,7 @@ router.post(
     const name = String(req.body.name || '').trim();
     const email = String(req.body.email || '').toLowerCase().trim();
     const providedPassword = req.body.password ? String(req.body.password) : '';
+    const adminRole = req.body.adminRole === 'supervisor' ? 'supervisor' : 'admin';
 
     if (!name || !email) {
       return res.status(400).json({ message: 'Nombre y correo son obligatorios.' });
@@ -1635,7 +1654,9 @@ router.post(
       name,
       email,
       passwordHash: await bcrypt.hash(temporaryPassword, 10),
+      credentialPasswordEnc: encryptPassword(temporaryPassword),
       role: 'admin',
+      adminRole,
       status: 'active',
     });
 
@@ -1727,11 +1748,22 @@ router.get(
 router.patch(
   '/users/:id',
   asyncHandler(async (req, res) => {
-    if (!['active', 'pending', 'suspended'].includes(req.body.status)) {
+    const hasStatus = req.body.status !== undefined;
+    const hasAdminRole = req.body.adminRole !== undefined;
+    if (!hasStatus && !hasAdminRole) {
+      return res.status(400).json({
+        message: 'Indica el estado o el rol de administrador a actualizar.',
+      });
+    }
+    if (hasStatus && !['active', 'pending', 'suspended'].includes(req.body.status)) {
       return res.status(400).json({ message: 'Estado de usuario no válido.' });
+    }
+    if (hasAdminRole && !['admin', 'supervisor'].includes(req.body.adminRole)) {
+      return res.status(400).json({ message: 'Rol de administrador no válido.' });
     }
 
     if (
+      hasStatus &&
       String(req.user._id) === String(req.params.id) &&
       req.body.status !== 'active'
     ) {
@@ -1740,14 +1772,20 @@ router.patch(
       });
     }
 
-    const user = await User.findByIdAndUpdate(
-      req.params.id,
-      { status: req.body.status },
-      { new: true },
-    );
+    const user = await User.findById(req.params.id);
     if (!user) {
       return res.status(404).json({ message: 'Usuario no encontrado.' });
     }
+    if (hasStatus) user.status = req.body.status;
+    if (hasAdminRole) {
+      if (user.role !== 'admin') {
+        return res.status(400).json({
+          message: 'El rol de administrador solo aplica a cuentas de administración.',
+        });
+      }
+      user.adminRole = req.body.adminRole;
+    }
+    await user.save();
     res.json({ user: serializeUser(user) });
   }),
 );

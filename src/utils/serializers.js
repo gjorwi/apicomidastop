@@ -171,6 +171,8 @@ export function serializeUser(user) {
     email: user.email,
     cedula: user.cedula || '',
     role: user.role,
+    adminRole:
+      user.role === 'admin' ? user.adminRole || 'admin' : null,
     status: user.status,
     avatar: user.avatar || '',
     authProvider: user.authProvider || 'password',

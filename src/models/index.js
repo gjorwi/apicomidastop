@@ -446,6 +446,11 @@ const UserSchema = new Schema(
       required: true,
       index: true,
     },
+    adminRole: {
+      type: String,
+      enum: ['admin', 'supervisor'],
+      default: 'admin',
+    },
     business: { type: Schema.Types.ObjectId, ref: 'Business', default: null },
     status: {
       type: String,

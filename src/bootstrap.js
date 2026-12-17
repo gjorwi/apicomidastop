@@ -119,6 +119,7 @@ async function bootstrap() {
   if (existingAdmin) {
     existingAdmin.name = adminName;
     existingAdmin.role = 'admin';
+    existingAdmin.adminRole = 'admin';
     existingAdmin.status = 'active';
     await existingAdmin.save();
     console.log(`Administrador existente actualizado: ${adminEmail}`);
@@ -128,6 +129,7 @@ async function bootstrap() {
       email: adminEmail,
       passwordHash: await bcrypt.hash(adminPassword, 10),
       role: 'admin',
+      adminRole: 'admin',
       status: 'active',
     });
     console.log(`Administrador creado: ${adminEmail}`);
